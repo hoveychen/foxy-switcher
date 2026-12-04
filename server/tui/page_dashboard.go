@@ -163,6 +163,16 @@ func (p *dashboardPage) renderHero() string {
 			p.renderUsageRow("prim  ", a.FiveHour),
 			p.renderUsageRow("sec   ", a.SevenDay),
 		)
+	case "agy":
+		// Six-column labels: g = Gemini, c = Claude/GPT.
+		short := []string{"g-5h  ", "g-7d  ", "c-5h  ", "c-7d  "}
+		for i, r := range agyUsageRows(a) {
+			if r.Paused {
+				lines = append(lines, short[i]+progressBarPaused(progressBarDefaultWidth))
+				continue
+			}
+			lines = append(lines, p.renderUsageRow(short[i], r.Win))
+		}
 	default:
 		lines = append(lines,
 			p.renderUsageRow("5h    ", a.FiveHour),

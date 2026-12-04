@@ -20,13 +20,14 @@ function formatRelative(ts: number): string {
 // server/vault/httpserver/api.go.
 const deviceNameMaxLen = 64;
 
-// The four provider toggles render identically, so they live in one list
+// The provider toggles render identically, so they live in one list
 // instead of four hand-copied <label> blocks.
 const providerFields = [
   { key: "allow_claude", label: "admin.pair.provider_claude" },
   { key: "allow_codex", label: "admin.pair.provider_codex" },
   { key: "allow_openrouter", label: "admin.pair.provider_openrouter" },
   { key: "allow_deepseek", label: "admin.pair.provider_deepseek" },
+  { key: "allow_agy", label: "admin.pair.provider_agy" },
 ] as const;
 
 type ProviderAllowlist = {
@@ -34,6 +35,7 @@ type ProviderAllowlist = {
   allow_codex: boolean;
   allow_openrouter: boolean;
   allow_deepseek: boolean;
+  allow_agy: boolean;
 };
 
 export function DevicesPage({ onUnauthorized }: Props) {
@@ -149,6 +151,7 @@ export function DevicesPage({ onUnauthorized }: Props) {
         next.allow_codex,
         next.allow_openrouter,
         next.allow_deepseek,
+        next.allow_agy,
       );
       setDevices((cur) =>
         cur
@@ -302,6 +305,7 @@ export function DevicesPage({ onUnauthorized }: Props) {
                                       allow_codex: d.allow_codex,
                                       allow_openrouter: d.allow_openrouter,
                                       allow_deepseek: d.allow_deepseek,
+                                      allow_agy: d.allow_agy,
                                     };
                                     next[p.key] = e.target.checked;
                                     void setProviders(d, next);

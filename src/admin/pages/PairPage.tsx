@@ -22,6 +22,8 @@ export function PairPage({ initialCode, onUnauthorized }: Props) {
   const [allowCodex, setAllowCodex] = useState(false);
   const [allowOpenRouter, setAllowOpenRouter] = useState(false);
   const [allowDeepSeek, setAllowDeepSeek] = useState(false);
+  // agy defaults off, matching the server's approve default.
+  const [allowAgy, setAllowAgy] = useState(false);
 
   // Auto-lookup if URL came in with ?code=…; user can also type one.
   useEffect(() => {
@@ -73,6 +75,7 @@ export function PairPage({ initialCode, onUnauthorized }: Props) {
               allow_codex: allowCodex,
               allow_openrouter: allowOpenRouter,
               allow_deepseek: allowDeepSeek,
+              allow_agy: allowAgy,
             }
           : undefined,
       );
@@ -213,6 +216,15 @@ export function PairPage({ initialCode, onUnauthorized }: Props) {
                 />
                 {t("admin.pair.provider_deepseek")}
               </label>
+              <label className="admin-checkbox">
+                <input
+                  type="checkbox"
+                  checked={allowAgy}
+                  onChange={(e) => setAllowAgy(e.target.checked)}
+                  disabled={busy}
+                />
+                {t("admin.pair.provider_agy")}
+              </label>
             </fieldset>
             {error && <p className="admin-alert admin-alert--error">{error}</p>}
             <div className="admin-actions">
@@ -222,7 +234,7 @@ export function PairPage({ initialCode, onUnauthorized }: Props) {
                 onClick={() => resolve("approve")}
                 disabled={
                   busy ||
-                  (!allowClaude && !allowCodex && !allowOpenRouter && !allowDeepSeek)
+                  (!allowClaude && !allowCodex && !allowOpenRouter && !allowDeepSeek && !allowAgy)
                 }
                 aria-busy={busy}
               >

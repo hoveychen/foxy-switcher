@@ -61,6 +61,14 @@ For Codex subscriptions:
 
 Foxy follows Codex's `cli_auth_credentials_store` setting. File, direct OS keyring, and Codex's encrypted `secrets/codex_auth.age` backend are all supported; `auto` prefers keyring and falls back to `auth.json`, matching Codex CLI.
 
+For agy (Antigravity CLI) accounts:
+
+1. Sign in to the account in agy.
+2. Click **Import Agy** in Foxy. It imports whichever Google account agy is currently signed in as.
+3. To add another account, run `/logout` inside agy, sign in to the next account, and click **Import Agy** again.
+
+Each agy account card shows both quota groups — Gemini and Claude/GPT, each with its 5-hour and weekly window. Only the Gemini group drives automatic switching: an account is skipped once either Gemini window drops to 5% remaining or less, until that window resets. While the weekly limit is used up, Google pauses the 5-hour window; Foxy shows it as **Paused** rather than as a percentage.
+
 Want to take over manually? Toggle **Auto Switch** off and click **Use now** on any account.
 
 ## FAQ

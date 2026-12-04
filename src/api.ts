@@ -256,9 +256,14 @@ export function codexUsageBars(
   ];
 }
 
+// agy quota types/helpers live in a dependency-free module so they can be
+// unit-tested with `node --test`; re-exported here for the usual import path.
+import type { AgyQuota } from "./agyQuota.ts";
+export * from "./agyQuota.ts";
+
 export interface Account {
   id: number;
-  provider: "claude" | "codex" | "openrouter" | "deepseek";
+  provider: "claude" | "codex" | "openrouter" | "deepseek" | "agy";
   in_use: boolean;
   name: string;
   status: string;
@@ -293,6 +298,9 @@ export interface Account {
   // Lossless provider-reported Codex quotas. Absent when talking to a legacy
   // server, in which case codexUsageBars() falls back to the two fields above.
   codex_rate_limits?: CodexRateLimitBucket[];
+  // agy only: both quota groups. five_hour / seven_day above are the Gemini
+  // group's projection (what the selector reads).
+  agy_quota?: AgyQuota;
   // LEGACY NAME: `seven_day_sonnet` (field + wire key) no longer means Sonnet.
   // It carries the per-model weekly-scoped window (Fable/…); the model's name is
   // in seven_day_scoped_label. Kept to avoid a wire-contract migration — always
@@ -985,6 +993,13 @@ export const apiClient = {
       json: { state, pasted },
     }),
 
+  // Imports whatever account agy is currently signed in as (read from agy's
+  // OS keyring entry). Local mode only: vault 409s, agent mode 405s.
+  importAgy: () =>
+    api<{ account: Account }>("/api/accounts/import-agy", {
+      method: "POST",
+    }),
+
   importCodex: () =>
     api<{ account: Account }>("/api/accounts/import-codex", {
       method: "POST",
@@ -1093,6 +1108,7 @@ export const apiClient = {
     api<{
       managed_account_id: number;
       codex_managed_account_id?: number;
+      agy_managed_account_id?: number;
       native_backup_present: boolean;
       injected_at: number;
       marker_state: "intact" | "overwritten" | "missing" | "sidecar-missing" | "unknown" | "";

@@ -53,6 +53,29 @@ func newClientForBase(base string) *Client {
 	}
 }
 
+// AgyQuotaWindow mirrors agy.QuotaWindowView: Google reports the REMAINING
+// fraction (0–1). ResetsAt is empty for a window that hasn't been used yet;
+// Disabled means the window does not currently apply (Gemini's 5h window
+// while the weekly limit is used up) — neither 0% nor 100%.
+type AgyQuotaWindow struct {
+	RemainingFraction float64 `json:"remaining_fraction"`
+	ResetsAt          string  `json:"resets_at,omitempty"`
+	Disabled          bool    `json:"disabled,omitempty"`
+}
+
+// AgyQuotaGroup mirrors agy.QuotaGroupView.
+type AgyQuotaGroup struct {
+	Name     string          `json:"name"`
+	FiveHour *AgyQuotaWindow `json:"five_hour,omitempty"`
+	Weekly   *AgyQuotaWindow `json:"weekly,omitempty"`
+}
+
+// AgyQuota mirrors agy.QuotaView.
+type AgyQuota struct {
+	Gemini     *AgyQuotaGroup `json:"gemini,omitempty"`
+	ThirdParty *AgyQuotaGroup `json:"third_party,omitempty"`
+}
+
 // UsageWindow mirrors httpapi.usageWindowView. Utilization is 0–100 percent.
 type UsageWindow struct {
 	Utilization float64 `json:"utilization"`
@@ -63,7 +86,7 @@ type UsageWindow struct {
 type Account struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
-	// Provider is "claude" / "codex" / "openrouter" / "deepseek". The TUI had been ignoring
+	// Provider is "claude" / "codex" / "agy" / "openrouter" / "deepseek". The TUI had been ignoring
 	// it and rendering every account in Claude's shape — OAuth token expiry and
 	// the three subscription usage windows — which none of the other providers
 	// have. Empty on rows that predate the column; treat that as "claude".
@@ -99,6 +122,10 @@ type Account struct {
 	// Empty for legacy data; use ScopedModelLabel() to render.
 	SevenDayScopedLabel string `json:"seven_day_scoped_label,omitempty"`
 	UsageFetchedAt      int64  `json:"usage_fetched_at"`
+	// AgyQuota mirrors httpapi.accountView.agy_quota (provider="agy" only):
+	// both model groups. FiveHour / SevenDay above are the Gemini group's
+	// projection, which is all the selector reads.
+	AgyQuota *AgyQuota `json:"agy_quota,omitempty"`
 	// Per-account utilization thresholds (0–100). 100 disables the
 	// corresponding window — the selector won't skip the account on it.
 	FiveHourThreshold       float64 `json:"five_hour_threshold"`

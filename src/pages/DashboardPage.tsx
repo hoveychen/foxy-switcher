@@ -8,6 +8,7 @@ import {
   accountRefreshDue,
   accountResetAt,
   codexUsageBars,
+  agyUsageBars,
   scopedIsThrottled,
   apiClient,
   poolWindowTotals,
@@ -463,10 +464,20 @@ function HeroCard({
             })}
           </div>
         )}
-        <div className="usage-list">
+        <div className={`usage-list${account.provider === "agy" ? " agy" : ""}`}>
           {account.provider === "codex" ? (
             codexUsageBars(account, t).map((bar) => (
               <HeroUsageBar key={bar.key} label={bar.label} win={bar.win} nowMs={nowMs} />
+            ))
+          ) : account.provider === "agy" ? (
+            agyUsageBars(account, t).map((bar) => (
+              <HeroUsageBar
+                key={bar.key}
+                label={bar.label}
+                win={bar.win}
+                disabled={bar.disabled}
+                nowMs={nowMs}
+              />
             ))
           ) : (
             <>
@@ -495,11 +506,23 @@ function HeroUsageBar({
   label,
   win,
   nowMs,
+  disabled = false,
 }: {
   label: string;
   win: UsageWindow | undefined;
   nowMs: number;
+  disabled?: boolean;
 }) {
+  if (disabled) {
+    return (
+      <div className="usage-row">
+        <span className="usage-label">{label}</span>
+        <span className="usage-empty" title={t("accounts.agy.window_paused_title")}>
+          {t("accounts.agy.window_paused")}
+        </span>
+      </div>
+    );
+  }
   if (!win) {
     return (
       <div className="usage-row">
