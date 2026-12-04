@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hoveychen/foxy-switcher/server/activity"
+	"github.com/hoveychen/foxy-switcher/server/agy"
 	"github.com/hoveychen/foxy-switcher/server/authz"
 	openai "github.com/hoveychen/foxy-switcher/server/openai"
 	"github.com/hoveychen/foxy-switcher/server/store"
@@ -221,6 +222,9 @@ func (s *Scheduler) RefreshOne(ctx context.Context, id int64) error {
 	if a.Provider == store.ProviderCodex {
 		return s.refreshCodex(ctx, a)
 	}
+	if a.Provider == store.ProviderAgy {
+		return s.refreshAgy(ctx, a)
+	}
 
 	tr, err := authz.RefreshToken(ctx, a.RefreshToken)
 	if err != nil {
@@ -299,6 +303,41 @@ func (s *Scheduler) refreshCodex(ctx context.Context, a *store.Account) error {
 	}
 	s.Bus.EmitInfo(activity.TypeTokenRefreshed, a.ID,
 		fmt.Sprintf("Rotated %s Codex credentials", a.Name))
+	if s.OnChange != nil {
+		s.OnChange()
+	}
+	return nil
+}
+
+// refreshAgy rotates an agy account's Google access token. The refresh
+// token is not rotated by Google, so this never invalidates another machine
+// holding the same account.
+func (s *Scheduler) refreshAgy(ctx context.Context, a *store.Account) error {
+	c, err := agy.ParseCredential([]byte(a.CredentialJSON))
+	if err != nil {
+		return err
+	}
+	if err := agy.Refresh(ctx, c); err != nil {
+		if agy.IsPermanentRefreshError(err) {
+			if markErr := s.st.MarkNeedsReauth(ctx, a.ID); markErr != nil {
+				s.logger.Printf("[refresh] agy account %d: mark needs_reauth: %v", a.ID, markErr)
+			}
+			if s.OnChange != nil {
+				s.OnChange()
+			}
+		}
+		return err
+	}
+	raw, err := c.Marshal()
+	if err != nil {
+		return err
+	}
+	if err := s.st.UpdateProviderCredential(ctx, a.ID,
+		c.Token.AccessToken, c.Token.RefreshToken, c.ExpiresAt().UnixMilli(), string(raw)); err != nil {
+		return err
+	}
+	s.Bus.EmitInfo(activity.TypeTokenRefreshed, a.ID,
+		fmt.Sprintf("Rotated %s agy credentials", a.Name))
 	if s.OnChange != nil {
 		s.OnChange()
 	}

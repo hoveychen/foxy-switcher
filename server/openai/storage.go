@@ -52,6 +52,12 @@ func (systemKeyring) Set(service, user, password string) error {
 }
 func (systemKeyring) Delete(service, user string) error { return keyring.Delete(service, user) }
 
+// KeyringSet writes a secret to the OS keyring in go-keyring's on-disk format
+// (macOS: "go-keyring-base64:"-prefixed, written via `security -i` with the
+// child always reaped). Exported for other providers whose CLIs read the
+// keyring through go-keyring too (agy).
+func KeyringSet(service, user, password string) error { return keyringSet(service, user, password) }
+
 type fileCredentialStorage struct{ authPath string }
 
 func (s *fileCredentialStorage) Load() ([]byte, bool, error) {
@@ -257,6 +263,7 @@ func (s *autoCredentialStorage) Save(raw []byte) error {
 	}
 	return s.file.Save(raw)
 }
+
 // Delete removes both copies. A keyring failure is fatal only when the
 // keyring was actually reachable — auto mode never promises the credential
 // went there in the first place, since Save falls back to the file on any
