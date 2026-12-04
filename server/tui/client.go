@@ -100,10 +100,13 @@ type Account struct {
 	// rows that haven't been backfilled by UsagePoller yet. The dashboard's
 	// pool-aggregate weighting keys off this; subscription_type alone
 	// can't tell personal Max 5x apart from Max 20x.
-	RateLimitTier    string       `json:"rate_limit_tier"`
-	OrganizationUUID string       `json:"organization_uuid"`
-	Status           string       `json:"status"`
-	TokenExpired     bool         `json:"token_expired"`
+	RateLimitTier    string `json:"rate_limit_tier"`
+	OrganizationUUID string `json:"organization_uuid"`
+	Status           string `json:"status"`
+	TokenExpired     bool   `json:"token_expired"`
+	// InUse is the daemon's per-row "currently injected" flag. Combined mode
+	// sets it for the Codex / agy account the local managers selected.
+	InUse            bool         `json:"in_use"`
 	LastUsedAt       int64        `json:"last_used_at"`
 	CreatedAt        int64        `json:"created_at"`
 	UpdatedAt        int64        `json:"updated_at"`
@@ -163,9 +166,13 @@ type AccountLease struct {
 
 // CredStatus mirrors handleCredStatus.
 type CredStatus struct {
-	ManagedAccountID    int64 `json:"managed_account_id"`
-	NativeBackupPresent bool  `json:"native_backup_present"`
-	InjectedAt          int64 `json:"injected_at"`
+	ManagedAccountID int64 `json:"managed_account_id"`
+	// Agent mode only: the pooled Codex / agy accounts injected on this
+	// device. Combined mode reports them via Account.InUse instead.
+	CodexManagedAccountID int64 `json:"codex_managed_account_id,omitempty"`
+	AgyManagedAccountID   int64 `json:"agy_managed_account_id,omitempty"`
+	NativeBackupPresent   bool  `json:"native_backup_present"`
+	InjectedAt            int64 `json:"injected_at"`
 }
 
 // LoginStart mirrors handleLoginStart.

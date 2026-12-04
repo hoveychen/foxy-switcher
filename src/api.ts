@@ -1081,6 +1081,19 @@ export const apiClient = {
       json: { state, pasted },
     }),
 
+  // agy (Google) web login: works in vault and local mode, no local agy needed.
+  // `pasted` is the code shown on the Antigravity callback page (or its URL).
+  startAgyLogin: () =>
+    api<{ authorize_url: string; state: string }>("/api/accounts/agy-login", {
+      method: "POST",
+    }),
+
+  finishAgyLogin: (state: string, pasted: string) =>
+    api<{ account: Account }>("/api/accounts/agy-login/callback", {
+      method: "POST",
+      json: { state, pasted },
+    }),
+
   refreshAccount: (id: number) =>
     api<{ account: Account }>(`/api/accounts/${id}/refresh`, { method: "POST" }),
 
