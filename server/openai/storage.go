@@ -263,6 +263,7 @@ func (s *autoCredentialStorage) Save(raw []byte) error {
 	}
 	return s.file.Save(raw)
 }
+
 // Delete removes both copies. A keyring failure is fatal only when the
 // keyring was actually reachable — auto mode never promises the credential
 // went there in the first place, since Save falls back to the file on any

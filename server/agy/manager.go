@@ -53,8 +53,8 @@ type Manager struct {
 	// its own account back must not be mistaken for a user switch.
 	assigned int64
 	logger   *log.Logger
-	now        func() time.Time
-	refresh    func(context.Context, *Credential) error
+	now      func() time.Time
+	refresh  func(context.Context, *Credential) error
 
 	mu   sync.Mutex
 	stop chan struct{}

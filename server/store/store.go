@@ -213,7 +213,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 // row. provider_user_id joins the key because Codex's account_uuid is the
 // ChatGPT *workspace* id, shared by every member of a Business/Team
 // workspace; without it the index rejected the second colleague's row. It is
-// '' for Claude/OpenRouter, so their uniqueness is unchanged. The pre-existing
+// ” for Claude/OpenRouter, so their uniqueness is unchanged. The pre-existing
 // email_uniq is kept as a soft guardrail for rows that don't yet have an
 // account_uuid (older installs before the next UsagePoller tick fills it in).
 const indexSchema = `
