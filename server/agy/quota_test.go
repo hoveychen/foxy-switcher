@@ -93,7 +93,7 @@ func TestFetchQuotaRequestShape(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer tok-123" {
 			t.Errorf("auth header: %q", got)
 		}
-		if got := r.Header.Get("User-Agent"); got != QuotaUserAgent {
+		if got := r.Header.Get("User-Agent"); got != quotaUserAgent() {
 			t.Errorf("UA: %q", got)
 		}
 		body, _ := io.ReadAll(r.Body)
