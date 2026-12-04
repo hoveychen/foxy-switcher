@@ -464,7 +464,7 @@ function HeroCard({
             })}
           </div>
         )}
-        <div className="usage-list">
+        <div className={`usage-list${account.provider === "agy" ? " agy" : ""}`}>
           {account.provider === "codex" ? (
             codexUsageBars(account, t).map((bar) => (
               <HeroUsageBar key={bar.key} label={bar.label} win={bar.win} nowMs={nowMs} />

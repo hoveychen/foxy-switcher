@@ -710,7 +710,7 @@ export function AccountDrawer({
       ) : (
       <div className="drawer-section">
         <h3 className="drawer-section-title">{t("drawer.section.usage")}</h3>
-        <div className="usage-list">
+        <div className={`usage-list${account.provider === "agy" ? " agy" : ""}`}>
           {account.provider === "codex" ? (
             codexUsageBars(account, t).map((bar) => {
               const threshold = bar.threshold_slot === "five_hour"

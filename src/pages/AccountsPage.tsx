@@ -457,7 +457,7 @@ function AccountCard({
           )}
         </div>
       </div>
-      <div className="account-card-usage">
+      <div className={`account-card-usage${a.provider === "agy" ? " agy" : ""}`}>
         {a.provider === "openrouter" ? (
           // OpenRouter is pay-as-you-go: there are no subscription usage
           // windows to render. Show the policy that actually governs it — how

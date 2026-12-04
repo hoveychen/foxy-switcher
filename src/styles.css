@@ -414,6 +414,14 @@ input {
   font-weight: 500;
 }
 
+/* agy labels carry the model group ("Claude/GPT · 5h"); keep them on one line. */
+.usage-list.agy .usage-row {
+  grid-template-columns: 100px 1fr 44px auto;
+}
+.usage-list.agy .usage-label {
+  white-space: nowrap;
+}
+
 .usage-track-wrap {
   position: relative;
   height: 16px;
@@ -811,6 +819,12 @@ input {
   grid-template-columns: 52px 70px 32px;
   font-size: 10.5px;
   gap: 6px;
+}
+
+/* agy labels name the model group too ("Claude/GPT · 7d"), which the 64px
+   column clips. Same width the phone layout below already uses. */
+.mode-grid .account-card-usage.agy .usage-row-compact {
+  grid-template-columns: 96px 1fr 40px;
 }
 
 @media (max-width: 767px) {
