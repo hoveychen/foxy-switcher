@@ -256,6 +256,11 @@ type accountView struct {
 	// CodexRateLimits is the lossless dynamic bucket array. The two fields above
 	// remain the canonical bucket's compatibility projection for old clients.
 	CodexRateLimits []openai.UsageBucket `json:"codex_rate_limits,omitempty"`
+	// AgyQuota is the last agy quota snapshot (provider="agy" only): the
+	// Gemini group and the Claude/GPT group, each with 5h / weekly windows.
+	// Only the Gemini group drives switching; five_hour / seven_day above are
+	// its projection.
+	AgyQuota *agy.QuotaView `json:"agy_quota,omitempty"`
 	// SevenDaySonnet is a legacy name (JSON key kept for frontend/TUI wire
 	// compat): it carries the per-model weekly-scoped window (Fable/…), labelled
 	// by SevenDayScopedLabel. See store.Account.SevenDaySonnetUtil.
@@ -368,6 +373,12 @@ func toView(a store.Account) accountView {
 	}
 	if a.Provider == store.ProviderCodex && a.CodexUsageJSON != "" {
 		_ = json.Unmarshal([]byte(a.CodexUsageJSON), &view.CodexRateLimits)
+	}
+	if a.Provider == store.ProviderAgy && a.AgyQuotaJSON != "" {
+		var q agy.QuotaView
+		if json.Unmarshal([]byte(a.AgyQuotaJSON), &q) == nil {
+			view.AgyQuota = &q
+		}
 	}
 	return view
 }
@@ -807,7 +818,10 @@ func (s *Server) handleRefreshNow(w http.ResponseWriter, r *http.Request) {
 	// usage will come in on the next 5-minute tick if Anthropic is
 	// transient-erroring right now.
 	if a.Provider == store.ProviderAgy {
-		// agy quota is polled separately; never send a Google token to Anthropic.
+		// Google token: agy's own quota endpoint, never Anthropic's.
+		if q, usageErr := agy.FetchQuota(r.Context(), a.AccessToken); usageErr == nil {
+			_ = refresh.WriteAgyQuota(r.Context(), s.Store, a.ID, q)
+		}
 	} else if a.Provider == store.ProviderCodex {
 		if u, usageErr := openai.FetchUsage(r.Context(), a.AccessToken, a.AccountUUID); usageErr == nil {
 			_ = applyCodexUsage(r.Context(), s.Store, a.ID, u)
@@ -1567,6 +1581,9 @@ func (s *Server) handleSetSettings(w http.ResponseWriter, r *http.Request) {
 	// up the new value without a daemon restart.
 	if s.Cred != nil {
 		s.Cred.SetRestoreOnQuit(v.RestoreNativeOnQuit)
+	}
+	if s.Agy != nil {
+		s.Agy.SetRestoreOnQuit(v.RestoreNativeOnQuit)
 	}
 	writeJSON(w, http.StatusOK, v)
 }

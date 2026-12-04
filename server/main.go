@@ -337,6 +337,7 @@ func runDaemon(ctx context.Context, opts daemonOpts, ready func(port int)) error
 		// reconcile loop re-asserts over (see agy.Manager).
 		agyManager = agy.NewManager(st, agy.DefaultStorage(), opts.DataDir, logger)
 		agyManager.SetDeviceID(cc.DeviceID())
+		agyManager.SetRestoreOnQuit(settings.RestoreNativeOnQuit)
 		server.Agy = agyManager
 		// Combined mode is its own vault, so the grant comes from the in-process
 		// derivation service rather than over HTTP. The device id is the local one

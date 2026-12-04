@@ -127,10 +127,31 @@ func IsEligible(a store.Account, now time.Time) bool {
 	// account, so hitting them means a 429 for any model. A scoped-model
 	// (Fable) cap is soft: the account stays eligible and Pick merely
 	// deprioritises it (see scopedThreshold + the tier sort).
-	if hardThreshold(a) {
+	if hardThreshold(a) && !agyCooldownOver(a, now) {
 		return false
 	}
 	return true
+}
+
+// agyCooldownOver reports whether every exhausted hard window of an agy
+// account has already passed its reset time. agy's Gemini quota is the only
+// signal for that pool (the poller projects it into the five_hour / seven_day
+// slots), and an exhausted account sits out exactly until the exhausted
+// window's ResetsAt — not until the next usage poll happens to land. Other
+// providers keep the poll-driven behaviour.
+func agyCooldownOver(a store.Account, now time.Time) bool {
+	if a.Provider != store.ProviderAgy {
+		return false
+	}
+	over := func(util, threshold float64, resetsAt string) bool {
+		if resetsAt == "" || util < threshold {
+			return true // window not exhausted
+		}
+		t, err := time.Parse(time.RFC3339, resetsAt)
+		return err == nil && !now.Before(t)
+	}
+	return over(a.FiveHourUtil, a.FiveHourThreshold, a.FiveHourResetsAt) &&
+		over(a.SevenDayUtil, a.SevenDayThreshold, a.SevenDayResetsAt)
 }
 
 // hardThreshold reports whether a HARD usage window (5h or 7d) has reached its

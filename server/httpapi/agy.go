@@ -6,6 +6,7 @@ import (
 
 	"github.com/hoveychen/foxy-switcher/server/activity"
 	"github.com/hoveychen/foxy-switcher/server/agy"
+	"github.com/hoveychen/foxy-switcher/server/refresh"
 )
 
 // handleImportAgy adds (or refreshes) the account agy is currently logged in
@@ -40,6 +41,14 @@ func (s *Server) handleImportAgy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Bus.EmitInfo(activity.TypeAccountAdded, a.ID, fmt.Sprintf("Imported %s (agy)", a.Name))
+	// Best-effort quota pull before activating, so an already-exhausted
+	// account is not swapped in just because nothing is known about it yet.
+	if q, qErr := agy.FetchQuota(r.Context(), a.AccessToken); qErr == nil {
+		_ = refresh.WriteAgyQuota(r.Context(), s.Store, a.ID, q)
+		if updated, getErr := s.Store.Get(r.Context(), a.ID); getErr == nil {
+			a = updated
+		}
+	}
 	if s.Agy != nil {
 		if err := s.Agy.Reconcile(r.Context()); err != nil {
 			http.Error(w, "activate agy account: "+err.Error(), http.StatusInternalServerError)

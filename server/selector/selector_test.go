@@ -346,3 +346,23 @@ func TestPickPrefersLowestSevenDayOverLRU(t *testing.T) {
 		t.Fatalf("expected lowest-7day account %d (fresh-low7d), got %d — rotation must prefer weekly runway over LRU", fresh.ID, got.ID)
 	}
 }
+
+// The reset-time cooldown expiry is agy-only: a Claude account over its 5h
+// threshold stays out until a poll says otherwise, even past resets_at.
+func TestResetExpiryIsAgyOnly(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	a := store.Account{Provider: store.ProviderClaude, Status: "active", ExpiresAt: now.Add(time.Hour).UnixMilli(),
+		FiveHourUtil: 99, FiveHourThreshold: 95, FiveHourResetsAt: now.Add(-time.Minute).Format(time.RFC3339),
+		SevenDayThreshold: 95, SevenDaySonnetThreshold: 95}
+	if IsEligible(a, now) {
+		t.Fatal("Claude behaviour changed: stale exhausted window became eligible")
+	}
+	a.Provider = store.ProviderAgy
+	if !IsEligible(a, now) {
+		t.Fatal("agy window past its reset should be eligible")
+	}
+	a.FiveHourResetsAt = now.Add(time.Minute).Format(time.RFC3339)
+	if IsEligible(a, now) {
+		t.Fatal("agy window before its reset should be cooling")
+	}
+}
