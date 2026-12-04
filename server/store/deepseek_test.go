@@ -158,11 +158,11 @@ func TestDeepSeekProviderAllowlistGating(t *testing.T) {
 		t.Fatal("ListDevices must carry allow_deepseek")
 	}
 
-	if err := st.SetDeviceProviders(ctx, "dev-plain", true, false, false, true); err != nil {
+	if err := st.SetDeviceProviders(ctx, "dev-plain", true, false, false, true, false); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 	assertAllows(t, st, "dev-plain", ProviderDeepSeek, true)
-	if err := st.SetDeviceProviders(ctx, "dev-plain", true, false, false, false); err != nil {
+	if err := st.SetDeviceProviders(ctx, "dev-plain", true, false, false, false, false); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
 	assertAllows(t, st, "dev-plain", ProviderDeepSeek, false)
@@ -190,7 +190,7 @@ func TestApprovePairingCarriesDeepSeekChoice(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InsertPairing: %v", err)
 	}
-	if err := st.ApprovePairing(ctx, "CODE-DS", "dev-ds", "tok-ds", true, false, false, true); err != nil {
+	if err := st.ApprovePairing(ctx, "CODE-DS", "dev-ds", "tok-ds", true, false, false, true, false); err != nil {
 		t.Fatalf("ApprovePairing: %v", err)
 	}
 	p, err := st.FindPairingByNonce(ctx, "n-ds")

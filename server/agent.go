@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/hoveychen/foxy-switcher/server/activity"
+	"github.com/hoveychen/foxy-switcher/server/agy"
 	"github.com/hoveychen/foxy-switcher/server/credinject"
 	"github.com/hoveychen/foxy-switcher/server/deepseek"
 	openai "github.com/hoveychen/foxy-switcher/server/openai"
@@ -77,6 +78,7 @@ func runAgent(ctx context.Context, opts daemonOpts, ready func(port int)) error 
 	suppressCredInject := opts.NoCredInject
 	var cc *credinject.Coordinator
 	var codexRemote *openai.RemoteManager
+	var agyRemote *agy.RemoteManager
 	var orWriter *openRouterWriter
 	if !suppressCredInject {
 		backend, err := credinject.NewBackend()
@@ -124,6 +126,20 @@ func runAgent(ctx context.Context, opts daemonOpts, ready func(port int)) error 
 			codexRemote.Start(ctx)
 			defer codexRemote.Stop()
 		}
+		// agy (Antigravity CLI) keeps its login in the OS keyring; the vault
+		// leases an agy account and this manager injects it there. A device
+		// the admin hasn't granted agy simply sees an empty pool and leaves
+		// the keyring alone.
+		agyRemote = agy.NewRemoteManager(client, agy.DefaultStorage(), opts.DataDir, cfg.DeviceID, logger)
+		if dir, dirErr := agy.DefaultConversationsDir(); dirErr != nil {
+			logger.Printf("warning: resolve agy conversations dir: %v (agy idle-reclaim disabled)", dirErr)
+		} else {
+			agyRemote.SetActivityDir(dir)
+		}
+		agyRemote.SetRestoreOnQuit(settings.RestoreNativeOnQuit)
+		agyRemote.SetAutoSwitchSource(agentStore.GetAutoSwitch)
+		agyRemote.Start(ctx)
+		defer agyRemote.Stop()
 		// OpenRouter writes codex CONFIG files rather than credentials, so it
 		// hangs off its own writer instead of credinject/openai. It also stays out
 		// of the reconcile loop by design — see openrouter_agent.go.
@@ -188,6 +204,9 @@ func runAgent(ctx context.Context, opts daemonOpts, ready func(port int)) error 
 		if codexRemote != nil {
 			status["codex_managed_account_id"] = codexRemote.ManagedAccountID()
 		}
+		if agyRemote != nil {
+			status["agy_managed_account_id"] = agyRemote.ManagedAccountID()
+		}
 		writeJSONResponse(w, http.StatusOK, status)
 	})
 	// /api/about gets answered locally so the Settings → Vault card sees
@@ -232,6 +251,9 @@ func runAgent(ctx context.Context, opts daemonOpts, ready func(port int)) error 
 			if codexRemote != nil {
 				ids = append(ids, codexRemote.ManagedAccountID())
 			}
+			if agyRemote != nil {
+				ids = append(ids, agyRemote.ManagedAccountID())
+			}
 			return ids
 		},
 	)
@@ -245,7 +267,14 @@ func runAgent(ctx context.Context, opts daemonOpts, ready func(port int)) error 
 	} {
 		mux.Handle(path, proxy)
 	}
-	mux.Handle("POST /api/accounts/{id}/select", selectThenReconcileCodex(proxy, codexRemote, logger))
+	var selectNoters []explicitSelectNoter
+	if codexRemote != nil {
+		selectNoters = append(selectNoters, codexRemote)
+	}
+	if agyRemote != nil {
+		selectNoters = append(selectNoters, agyRemote)
+	}
+	mux.Handle("POST /api/accounts/{id}/select", selectThenReconcile(proxy, selectNoters, logger))
 
 	// Admin write routes are 405'd in agent mode — the vault is the
 	// single source of truth for account CRUD, and a remote agent is
@@ -263,6 +292,7 @@ func runAgent(ctx context.Context, opts daemonOpts, ready func(port int)) error 
 		"POST /api/accounts/login",
 		"POST /api/accounts/callback",
 		"POST /api/accounts/import-codex",
+		"POST /api/accounts/import-agy",
 		"POST /api/accounts/codex-login",
 		"POST /api/accounts/codex-login/callback",
 		"POST /api/accounts/openrouter",
@@ -290,6 +320,9 @@ func runAgent(ctx context.Context, opts daemonOpts, ready func(port int)) error 
 		cc.SetRestoreOnQuit(settings.RestoreNativeOnQuit)
 		if codexRemote != nil {
 			codexRemote.SetRestoreOnQuit(settings.RestoreNativeOnQuit)
+		}
+		if agyRemote != nil {
+			agyRemote.SetRestoreOnQuit(settings.RestoreNativeOnQuit)
 		}
 	})
 	// Anything else (typo, unmapped path) falls through to ServeMux's
@@ -392,18 +425,24 @@ func newVaultAPIProxy(target *url.URL, token string) *httputil.ReverseProxy {
 	return proxy
 }
 
-// selectThenReconcileCodex forwards "use now" to the vault (which only records
-// a pin) and, once the vault accepts it, tells the local Codex manager so the
-// pin is actually consumed. Without this an idle device — no Codex rollout in
+// explicitSelectNoter is a provider manager that reacts to "use now" (Codex,
+// agy). Each one ignores account ids that aren't its provider.
+type explicitSelectNoter interface {
+	NoteExplicitSelect(ctx context.Context, accountID int64) error
+}
+
+// selectThenReconcile forwards "use now" to the vault (which only records
+// a pin) and, once the vault accepts it, tells the local provider managers so
+// the pin is actually consumed. Without this an idle device — no Codex rollout in
 // the last 10 min — skipped the pick on every tick and the click did nothing.
 // The reconcile runs before the response returns so the frontend's follow-up
 // refresh already sees the new in-use account. A reconcile failure is logged,
 // not surfaced: the vault accepted the pin and the next tick retries.
-func selectThenReconcileCodex(proxy http.Handler, codex *openai.RemoteManager, logger *log.Logger) http.Handler {
+func selectThenReconcile(proxy http.Handler, noters []explicitSelectNoter, logger *log.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		proxy.ServeHTTP(rec, r)
-		if codex == nil || rec.status < 200 || rec.status >= 300 {
+		if len(noters) == 0 || rec.status < 200 || rec.status >= 300 {
 			return
 		}
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -412,8 +451,10 @@ func selectThenReconcileCodex(proxy http.Handler, codex *openai.RemoteManager, l
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 		defer cancel()
-		if err := codex.NoteExplicitSelect(ctx, id); err != nil {
-			logger.Printf("[codex-agent] reconcile after select %d: %v", id, err)
+		for _, n := range noters {
+			if err := n.NoteExplicitSelect(ctx, id); err != nil {
+				logger.Printf("[agent] reconcile after select %d: %v", id, err)
+			}
 		}
 	})
 }

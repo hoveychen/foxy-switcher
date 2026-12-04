@@ -293,6 +293,7 @@ func (s *Server) handlePairPoll(w http.ResponseWriter, r *http.Request) {
 			AllowClaude:     p.AllowClaude,
 			AllowCodex:      p.AllowCodex,
 			AllowOpenRouter: p.AllowOpenRouter,
+			AllowAgy:        p.AllowAgy,
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
@@ -418,7 +419,7 @@ func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
 	if provider == "" {
 		provider = store.ProviderClaude
 	}
-	if provider != store.ProviderClaude && provider != store.ProviderCodex {
+	if provider != store.ProviderClaude && provider != store.ProviderCodex && provider != store.ProviderAgy {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("unsupported provider %q", provider))
 		return
 	}
