@@ -209,6 +209,51 @@ func poolWindowTotals(accounts []Account, window string) (used, capacity, percen
 type usageRow struct {
 	Label string
 	Win   *UsageWindow
+	// Paused: the provider reports this window but says it does not apply
+	// right now (agy). Rendered as "paused", never as a 0% / 100% bar.
+	Paused bool
+}
+
+// agyWindowRow converts one agy remaining-fraction window into a usage row.
+func agyWindowRow(label string, w *AgyQuotaWindow) usageRow {
+	switch {
+	case w == nil:
+		return usageRow{Label: label}
+	case w.Disabled:
+		return usageRow{Label: label, Paused: true}
+	}
+	rem := w.RemainingFraction
+	if rem < 0 {
+		rem = 0
+	}
+	if rem > 1 {
+		rem = 1
+	}
+	return usageRow{Label: label, Win: &UsageWindow{Utilization: (1 - rem) * 100, ResetsAt: w.ResetsAt}}
+}
+
+// agyUsageRows lists both agy quota groups (Gemini first — it is the one that
+// drives switching), 5h then weekly each. Labels fit the 10-column gutter.
+func agyUsageRows(a Account) []usageRow {
+	var gem, tp *AgyQuotaGroup
+	if a.AgyQuota != nil {
+		gem, tp = a.AgyQuota.Gemini, a.AgyQuota.ThirdParty
+	}
+	win := func(g *AgyQuotaGroup, weekly bool) *AgyQuotaWindow {
+		if g == nil {
+			return nil
+		}
+		if weekly {
+			return g.Weekly
+		}
+		return g.FiveHour
+	}
+	return []usageRow{
+		agyWindowRow("Gemini 5h", win(gem, false)),
+		agyWindowRow("Gemini 7d", win(gem, true)),
+		agyWindowRow("C/GPT 5h", win(tp, false)),
+		agyWindowRow("C/GPT 7d", win(tp, true)),
+	}
 }
 
 // usageRows returns the windows that actually exist for this account's
@@ -217,6 +262,8 @@ type usageRow struct {
 //   - claude    — 5h, 7d total, and the per-model weekly-scoped window.
 //   - codex     — two windows, and they are ChatGPT's, not Anthropic's, so they
 //     carry neutral Primary/Secondary labels and there is no scoped third.
+//   - agy       — four: the Gemini and Claude/GPT groups, 5h + weekly each.
+//     A window agy reports as not applying renders as "paused".
 //   - openrouter — none. It is pay-as-you-go: no subscription windows exist, and
 //     rendering three empty bars said "no data" about data that will never come.
 //   - deepseek  — none, for the same reason.
@@ -228,14 +275,16 @@ func usageRows(a Account) []usageRow {
 		return nil
 	case "codex":
 		return []usageRow{
-			{"Primary", a.FiveHour},
-			{"Secondary", a.SevenDay},
+			{Label: "Primary", Win: a.FiveHour},
+			{Label: "Secondary", Win: a.SevenDay},
 		}
+	case "agy":
+		return agyUsageRows(a)
 	default:
 		return []usageRow{
-			{"5h", a.FiveHour},
-			{"7d total", a.SevenDay},
-			{"7d " + a.ScopedModelLabel(), a.SevenDaySonnet},
+			{Label: "5h", Win: a.FiveHour},
+			{Label: "7d total", Win: a.SevenDay},
+			{Label: "7d " + a.ScopedModelLabel(), Win: a.SevenDaySonnet},
 		}
 	}
 }
@@ -347,6 +396,16 @@ func progressBar(util float64, width int) string {
 }
 
 // progressBarEmpty renders the no-data variant: dim track + em-dash.
+// progressBarPaused is progressBarEmpty for a window that exists but does not
+// currently apply: same dim track, "paused" in place of a percentage.
+func progressBarPaused(width int) string {
+	if width <= 0 {
+		width = progressBarDefaultWidth
+	}
+	bar := lipgloss.NewStyle().Foreground(textTertiary).Render(strings.Repeat("░", width))
+	return bar + " " + dimStyle.Render("paused")
+}
+
 func progressBarEmpty(width int) string {
 	if width <= 0 {
 		width = progressBarDefaultWidth

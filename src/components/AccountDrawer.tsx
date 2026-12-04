@@ -15,6 +15,7 @@ import {
   accountRefreshDue,
   accountResetAt,
   codexUsageBars,
+  agyUsageBars,
   scopedIsThrottled,
   apiClient,
 } from "../api";
@@ -113,10 +114,13 @@ function UsageBar({
   threshold,
   onCommitThreshold,
   readOnly = false,
+  disabled = false,
 }: {
   label: string;
   win: UsageWindow | undefined;
   nowMs: number;
+  // agy: window reported but not currently applying — render as N/A.
+  disabled?: boolean;
   threshold?: number;
   onCommitThreshold?: (pct: number) => void;
   // Agent mode: render the threshold marker but disable dragging — the
@@ -168,6 +172,16 @@ function UsageBar({
     }
   };
 
+  if (disabled) {
+    return (
+      <div className="usage-row">
+        <span className="usage-label">{label}</span>
+        <span className="usage-empty" title={t("accounts.agy.window_paused_title")}>
+          {t("accounts.agy.window_paused")}
+        </span>
+      </div>
+    );
+  }
   if (!win) {
     return (
       <div className="usage-row">
@@ -227,8 +241,10 @@ type AttributionWindow = {
 // come from the provider, so they're read off the same bars the usage section
 // renders instead of being hardcoded.
 function attributionWindows(account: Account): AttributionWindow[] {
-  if (account.provider === "codex") {
-    const bars = codexUsageBars(account, t);
+  if (account.provider === "codex" || account.provider === "agy") {
+    // agy: only the Gemini group is projected into five_hour / seven_day, so
+    // attribution can only speak for those two.
+    const bars = account.provider === "codex" ? codexUsageBars(account, t) : agyUsageBars(account, t);
     return (["five_hour", "seven_day"] as const).flatMap((slot) => {
       const bar = bars.find((b) => b.threshold_slot === slot);
       return bar ? [{ key: slot, label: bar.label }] : [];
@@ -716,6 +732,28 @@ export function AccountDrawer({
                 />
               );
             })
+          ) : account.provider === "agy" ? (
+            agyUsageBars(account, t).map((bar) => {
+              const threshold = bar.threshold_slot === "five_hour"
+                ? account.five_hour_threshold
+                : bar.threshold_slot === "seven_day"
+                  ? account.seven_day_threshold
+                  : undefined;
+              return (
+                <UsageBar
+                  key={bar.key}
+                  label={bar.label}
+                  win={bar.win}
+                  disabled={bar.disabled}
+                  nowMs={nowMs}
+                  threshold={threshold}
+                  onCommitThreshold={bar.threshold_slot
+                    ? (pct) => commit(bar.threshold_slot!, pct)
+                    : undefined}
+                  readOnly={disableAdminActions || threshold === undefined}
+                />
+              );
+            })
           ) : (
             <>
               <UsageBar
@@ -750,7 +788,7 @@ export function AccountDrawer({
 
       {/* Subscription providers only: OpenRouter/DeepSeek are pay-as-you-go,
           with no windows to split across devices. */}
-      {(account.provider === "claude" || account.provider === "codex") && (
+      {(account.provider === "claude" || account.provider === "codex" || account.provider === "agy") && (
         <AttributionSection accountId={account.id} windows={attributionWindows(account)} />
       )}
 

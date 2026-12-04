@@ -335,7 +335,7 @@ func (m *model) renderInlineDetail(a Account, innerW int) string {
 	for _, r := range usageRows(a) {
 		sb.WriteString(indent)
 		sb.WriteString(fmt.Sprintf("%-10s", r.Label))
-		sb.WriteString(renderUsageWindow(r.Win))
+		sb.WriteString(renderUsageRow(r))
 		sb.WriteString("\n")
 	}
 	sb.WriteString(indent)
@@ -382,7 +382,7 @@ func (m *model) renderDetailBody(innerW int) string {
 	if rows := usageRows(a); len(rows) > 0 {
 		lines := make([]string, 0, len(rows))
 		for _, r := range rows {
-			lines = append(lines, fmt.Sprintf("%-10s", r.Label)+renderUsageWindow(r.Win))
+			lines = append(lines, fmt.Sprintf("%-10s", r.Label)+renderUsageRow(r))
 		}
 		usageW := innerW
 		if usageW > 44 {
@@ -493,6 +493,15 @@ func (m *model) footerHeight() int {
 // ============================================================================
 // Small helpers
 // ============================================================================
+
+// renderUsageRow is renderUsageWindow plus the "paused" state a window can be
+// in (agy): a dim track with a "paused" tag instead of a misleading fill.
+func renderUsageRow(r usageRow) string {
+	if r.Paused {
+		return progressBarPaused(progressBarDefaultWidth)
+	}
+	return renderUsageWindow(r.Win)
+}
 
 func renderUsageWindow(w *UsageWindow) string {
 	if w == nil {

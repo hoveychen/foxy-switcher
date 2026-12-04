@@ -41,6 +41,9 @@ export type AdminDevice = {
   // upstream — DeepSeek issues keys only from its console, so every
   // authorised device shares one key.
   allow_deepseek: boolean;
+  // agy (Antigravity CLI) is leased like Claude/Codex: granting it lets the
+  // device lease one pooled agy account into its local keyring. Off by default.
+  allow_agy: boolean;
   // current_lease names the account this device is currently holding,
   // joined with account_name server-side. Absent when the device has no
   // live lease.
@@ -152,6 +155,7 @@ export const adminApi = {
       allow_codex: boolean;
       allow_openrouter: boolean;
       allow_deepseek: boolean;
+      allow_agy: boolean;
     },
   ) =>
     request<{ result: "approved" | "denied" }>("/admin/api/pair", {
@@ -164,6 +168,7 @@ export const adminApi = {
     allow_codex: boolean,
     allow_openrouter: boolean,
     allow_deepseek: boolean,
+    allow_agy: boolean,
   ) =>
     request<void>("/admin/api/devices/providers", {
       method: "POST",
@@ -173,6 +178,7 @@ export const adminApi = {
         allow_codex,
         allow_openrouter,
         allow_deepseek,
+        allow_agy,
       }),
     }),
   changePassword: (current: string, next: string, confirm: string) =>

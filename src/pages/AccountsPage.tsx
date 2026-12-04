@@ -7,6 +7,7 @@ import {
   accountRefreshDue,
   accountResetAt,
   codexUsageBars,
+  agyUsageBars,
   scopedIsThrottled,
 } from "../api";
 import { Icon } from "../components/Icon";
@@ -46,7 +47,7 @@ type CodexLoginState =
 type Tone = "ok" | "warn" | "danger" | "muted";
 
 type StatusFilter = "all" | "active" | "paused" | "cooling";
-type ProviderFilter = "all" | "claude" | "codex" | "openrouter" | "deepseek";
+type ProviderFilter = "all" | "claude" | "codex" | "agy" | "openrouter" | "deepseek";
 
 type ViewMode = "grid" | "list";
 
@@ -72,6 +73,7 @@ const PROVIDER_FILTERS: Array<{ key: ProviderFilter; labelKey: string }> = [
   { key: "all", labelKey: "accounts.providers.all" },
   { key: "claude", labelKey: "accounts.providers.claude" },
   { key: "codex", labelKey: "accounts.providers.codex" },
+  { key: "agy", labelKey: "accounts.providers.agy" },
   { key: "openrouter", labelKey: "accounts.providers.openrouter" },
   { key: "deepseek", labelKey: "accounts.providers.deepseek" },
 ];
@@ -291,10 +293,26 @@ function KebabMenu({ items, busy }: { items: KebabItem[]; busy: boolean }) {
 function UsageMiniBar({
   label,
   win,
+  disabled = false,
 }: {
   label: string;
   win: UsageWindow | undefined;
+  // agy: the window is reported but does not currently apply (Gemini's 5h
+  // window once the weekly limit is hit). Neither 0% nor 100%.
+  disabled?: boolean;
 }) {
+  if (disabled) {
+    return (
+      <div className="usage-row usage-row-compact">
+        <span className="usage-label" title={label}>
+          {label}
+        </span>
+        <span className="usage-empty" title={t("accounts.agy.window_paused_title")}>
+          {t("accounts.agy.window_paused")}
+        </span>
+      </div>
+    );
+  }
   if (!win) {
     return (
       <div className="usage-row usage-row-compact">
@@ -489,6 +507,15 @@ function AccountCard({
               codexUsageBars(a, t).map((bar) => (
                 <UsageMiniBar key={bar.key} label={bar.label} win={bar.win} />
               ))
+            ) : a.provider === "agy" ? (
+              agyUsageBars(a, t).map((bar) => (
+                <UsageMiniBar
+                  key={bar.key}
+                  label={bar.label}
+                  win={bar.win}
+                  disabled={bar.disabled}
+                />
+              ))
             ) : (
               <>
                 <UsageMiniBar label={t("drawer.usage.5h")} win={a.five_hour} />
@@ -666,6 +693,10 @@ export function AccountsPage({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [providerFilter, setProviderFilter] = useState<ProviderFilter>("all");
   const [codexImporting, setCodexImporting] = useState(false);
+  const [agyImporting, setAgyImporting] = useState(false);
+  // Name of the agy account just imported; drives the "add the next one"
+  // banner (agy holds one login at a time, so adding more is a loop).
+  const [agyImported, setAgyImported] = useState<string | null>(null);
   const [codexLogin, setCodexLogin] = useState<CodexLoginState>({ phase: "idle" });
   const [codexPasted, setCodexPasted] = useState("");
   // null + closed = no modal; null + open = "add"; an account = "edit".
@@ -736,6 +767,24 @@ export function AccountsPage({
       setLoginState({ phase: "error", message: String(e) });
     } finally {
       setCodexImporting(false);
+    }
+  }, [disableAdminActions, vaultMode, onRefresh]);
+
+  // agy has no OAuth flow foxy can drive: it imports whatever account agy is
+  // signed in as. Local mode only — the vault has no agy keyring to read.
+  const importAgy = useCallback(async () => {
+    if (disableAdminActions || vaultMode) return;
+    setAgyImporting(true);
+    setAgyImported(null);
+    try {
+      const r = await apiClient.importAgy();
+      setLoginState({ phase: "idle" });
+      setAgyImported(r.account?.name || r.account?.email || "agy");
+      await onRefresh();
+    } catch (e) {
+      setLoginState({ phase: "error", message: String(e) });
+    } finally {
+      setAgyImporting(false);
     }
   }, [disableAdminActions, vaultMode, onRefresh]);
 
@@ -843,13 +892,14 @@ export function AccountsPage({
   // button row on desktop, and behind a single "+ Add account" menu on a
   // phone. Four side-by-side buttons overflow a 390px topbar — they used
   // to run off the right edge and paint over the page title.
-  const addBusy = modalOpen || codexImporting || codexModalOpen;
+  const addBusy = modalOpen || codexImporting || codexModalOpen || agyImporting;
   const addActions: Array<{
     key: string;
     label: string;
     onClick: () => void;
     spinner?: boolean;
     primary?: boolean;
+    title?: string;
   }> = disableAdminActions
     ? []
     : [
@@ -868,6 +918,19 @@ export function AccountsPage({
               onClick: importCodex,
               spinner: codexImporting,
             },
+        // agy accounts can only be imported from a local agy login; the vault
+        // has no keyring to read and agy exposes no OAuth flow foxy can run.
+        ...(vaultMode
+          ? []
+          : [
+              {
+                key: "agy",
+                label: t("accounts.import_agy"),
+                onClick: importAgy,
+                spinner: agyImporting,
+                title: t("accounts.import_agy_hint"),
+              },
+            ]),
         {
           key: "openrouter",
           label: t("accounts.add_openrouter"),
@@ -910,6 +973,7 @@ export function AccountsPage({
                   className={`btn ${a.primary ? "btn-primary" : "btn-secondary"}`}
                   onClick={a.onClick}
                   disabled={addBusy}
+                  title={a.title}
                 >
                   {a.spinner && <span className="spinner" aria-hidden />}
                   {a.primary && <Icon d={ICON_PLUS} />}
@@ -1031,6 +1095,15 @@ export function AccountsPage({
                           {t("accounts.import_codex")}
                         </button>
                       )}
+                      {!vaultMode && (
+                        <button
+                          className="btn btn-secondary"
+                          onClick={importAgy}
+                          title={t("accounts.import_agy_hint")}
+                        >
+                          {t("accounts.import_agy")}
+                        </button>
+                      )}
                       <button className="btn btn-primary" onClick={startLogin}>
                         <Icon d={ICON_PLUS} />
                         {t("accounts.add_claude")}
@@ -1072,7 +1145,13 @@ export function AccountsPage({
                   }
                   onUseNow={() => onUseNow(a.id)}
                   onRefresh={() => onRefreshAccount(a.id)}
-                  onReauth={a.provider === "codex" ? importCodex : startLogin}
+                  onReauth={
+                    a.provider === "codex"
+                      ? importCodex
+                      : a.provider === "agy"
+                        ? importAgy
+                        : startLogin
+                  }
                   onDelete={() => onDelete(a.id)}
                   onTogglePause={() => onTogglePause(a)}
                   onEditOpenRouter={() => setOpenRouterEditing(a)}
@@ -1321,6 +1400,18 @@ export function AccountsPage({
             </>
           )}
         </Modal>
+
+        {agyImported && (
+          <div className="banner banner-update" role="status">
+            <div className="banner-body">
+              <strong>{tf("accounts.agy_imported.title", { name: agyImported })}</strong>
+              <span>{t("accounts.agy_imported.next")}</span>
+            </div>
+            <button className="btn btn-ghost" onClick={() => setAgyImported(null)}>
+              {t("banner.dismiss")}
+            </button>
+          </div>
+        )}
 
         {codexLogin.phase === "error" && (
           <div className="banner err">
