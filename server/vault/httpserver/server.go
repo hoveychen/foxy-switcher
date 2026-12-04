@@ -293,6 +293,7 @@ func (s *Server) handlePairPoll(w http.ResponseWriter, r *http.Request) {
 			AllowClaude:     p.AllowClaude,
 			AllowCodex:      p.AllowCodex,
 			AllowOpenRouter: p.AllowOpenRouter,
+			AllowDeepSeek:   p.AllowDeepSeek,
 			AllowAgy:        p.AllowAgy,
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
