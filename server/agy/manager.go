@@ -55,6 +55,12 @@ type Manager struct {
 	logger   *log.Logger
 	now      func() time.Time
 	refresh  func(context.Context, *Credential) error
+	// restoreOnQuit gates the restore on Stop / context cancel (the
+	// "restore native login on quit" setting, shared with Claude). Off leaves
+	// the pooled account in agy's keyring and keeps the backup file, so a
+	// later restore still returns the true pre-Foxy login. Emptying the pool
+	// always restores regardless.
+	restoreOnQuit bool
 
 	mu   sync.Mutex
 	stop chan struct{}
@@ -67,7 +73,7 @@ func NewManager(st *store.Store, storage Storage, dataDir string, logger *log.Lo
 	}
 	return &Manager{
 		st: st, storage: storage, backupPath: filepath.Join(dataDir, BackupFileName),
-		logger: logger, now: time.Now, refresh: Refresh,
+		logger: logger, now: time.Now, refresh: Refresh, restoreOnQuit: true,
 		stop: make(chan struct{}), done: make(chan struct{}),
 	}
 }
@@ -76,6 +82,14 @@ func (m *Manager) SetDeviceID(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.deviceID = id
+}
+
+// SetRestoreOnQuit toggles whether stopping the manager restores the
+// pre-Foxy agy login. Defaults to true.
+func (m *Manager) SetRestoreOnQuit(v bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.restoreOnQuit = v
 }
 
 func (m *Manager) Start(ctx context.Context) {
@@ -87,10 +101,10 @@ func (m *Manager) Start(ctx context.Context) {
 		for {
 			select {
 			case <-ctx.Done():
-				m.restoreLogged()
+				m.shutdown()
 				return
 			case <-m.stop:
-				m.restoreLogged()
+				m.shutdown()
 				return
 			case <-t.C:
 				m.reconcileLogged(ctx)
@@ -112,6 +126,19 @@ func (m *Manager) reconcileLogged(ctx context.Context) {
 	if err := m.Reconcile(ctx); err != nil {
 		m.logger.Printf("[agy] reconcile: %v", err)
 	}
+}
+
+// shutdown runs when the manager stops: restore the pre-Foxy login unless the
+// user turned restore-on-quit off.
+func (m *Manager) shutdown() {
+	m.mu.Lock()
+	restore := m.restoreOnQuit
+	m.mu.Unlock()
+	if !restore {
+		m.logger.Print("[agy] shutdown: restore_native_on_quit=false, leaving pooled account in agy keyring")
+		return
+	}
+	m.restoreLogged()
 }
 
 func (m *Manager) restoreLogged() {
@@ -312,7 +339,11 @@ func (m *Manager) restoreLocked() error {
 
 // chooseSticky mirrors Codex's policy: a device pin wins, else keep the
 // account already in the keyring, else (auto on) ask the LRU picker by
-// returning nil, nil. P3 replaces the picker with Gemini-quota-aware logic.
+// returning nil, nil. Gemini-quota awareness comes from selector.IsEligible:
+// the usage poller projects the Gemini group into the five_hour / seven_day
+// slots, so an exhausted current account stops being eligible and auto mode
+// moves on; with auto off it falls through to ErrNoAvailable (restore native),
+// exactly like Codex manual mode.
 func chooseSticky(accounts []store.Account, currentID int64, deviceID string, autoEnabled bool, now time.Time) (*store.Account, error) {
 	var current, pinned *store.Account
 	for i := range accounts {

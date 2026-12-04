@@ -212,8 +212,13 @@ func (p *UsagePoller) tick(ctx context.Context) {
 			continue
 		}
 		// agy accounts hold a Google token: never send it to Anthropic's
-		// usage endpoint. agy quota polling is wired separately (P3).
+		// usage endpoint. They have their own quota path, which refreshes an
+		// expired token itself instead of waiting for the Scheduler.
 		if a.Provider == store.ProviderAgy {
+			if p.canPoll(a.ID) && p.pollAgy(ctx, a) {
+				polled++
+				changed = true
+			}
 			continue
 		}
 		// Skip accounts whose token expired and hasn't been rotated yet —

@@ -104,6 +104,10 @@ type Account struct {
 	// The legacy five_hour/seven_day fields remain the canonical bucket's
 	// compatibility projection for older clients and selector thresholds.
 	CodexUsageJSON string
+	// AgyQuotaJSON is the last agy quota snapshot (agy.QuotaView: Gemini and
+	// Claude/GPT groups, each with 5h / weekly windows). The five_hour /
+	// seven_day slots hold the Gemini group's projection for the selector.
+	AgyQuotaJSON string
 
 	// Usage fields refreshed periodically from /api/oauth/usage.
 	// Utilization is 0–100 (percent). ResetsAt is RFC3339; empty when the
@@ -203,7 +207,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   rate_limit_tier            TEXT    NOT NULL DEFAULT '',
   credential_json            TEXT    NOT NULL DEFAULT '',
   codex_usage_json           TEXT    NOT NULL DEFAULT '',
-  pinned_device_id           TEXT    NOT NULL DEFAULT ''
+  pinned_device_id           TEXT    NOT NULL DEFAULT '',
+  agy_quota_json             TEXT    NOT NULL DEFAULT ''
 );
 `
 
@@ -308,6 +313,7 @@ var columnMigrations = []string{
 	// pinned_device_id scopes a "Use now" pin to the requesting device so
 	// other devices' reconcile ticks don't race to grab the account.
 	`ALTER TABLE accounts ADD COLUMN pinned_device_id TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE accounts ADD COLUMN agy_quota_json TEXT NOT NULL DEFAULT ''`,
 }
 
 type Store struct {
@@ -489,7 +495,8 @@ CREATE TABLE accounts_new (
   rate_limit_tier            TEXT    NOT NULL DEFAULT '',
   credential_json            TEXT    NOT NULL DEFAULT '',
   codex_usage_json           TEXT    NOT NULL DEFAULT '',
-  pinned_device_id           TEXT    NOT NULL DEFAULT ''
+  pinned_device_id           TEXT    NOT NULL DEFAULT '',
+  agy_quota_json             TEXT    NOT NULL DEFAULT ''
 );
 INSERT INTO accounts_new SELECT
   id, provider, name, access_token, refresh_token, expires_at, scopes,
@@ -502,7 +509,7 @@ INSERT INTO accounts_new SELECT
   seven_day_scoped_label,
   usage_fetched_at,
   five_hour_threshold, seven_day_threshold, seven_day_sonnet_threshold,
-  account_uuid, provider_user_id, rate_limit_tier, credential_json, codex_usage_json, pinned_device_id FROM accounts;
+  account_uuid, provider_user_id, rate_limit_tier, credential_json, codex_usage_json, pinned_device_id, agy_quota_json FROM accounts;
 DROP TABLE accounts;
 ALTER TABLE accounts_new RENAME TO accounts;
 COMMIT;
@@ -570,7 +577,8 @@ CREATE TABLE accounts_new (
   rate_limit_tier            TEXT    NOT NULL DEFAULT '',
   credential_json            TEXT    NOT NULL DEFAULT '',
   codex_usage_json           TEXT    NOT NULL DEFAULT '',
-  pinned_device_id           TEXT    NOT NULL DEFAULT ''
+  pinned_device_id           TEXT    NOT NULL DEFAULT '',
+  agy_quota_json             TEXT    NOT NULL DEFAULT ''
 );
 INSERT INTO accounts_new SELECT
   id, provider, name, access_token, refresh_token, expires_at, scopes,
@@ -583,7 +591,7 @@ INSERT INTO accounts_new SELECT
   seven_day_scoped_label,
   usage_fetched_at,
   five_hour_threshold, seven_day_threshold, seven_day_sonnet_threshold,
-  account_uuid, provider_user_id, rate_limit_tier, credential_json, codex_usage_json, pinned_device_id FROM accounts;
+  account_uuid, provider_user_id, rate_limit_tier, credential_json, codex_usage_json, pinned_device_id, agy_quota_json FROM accounts;
 DROP TABLE accounts;
 ALTER TABLE accounts_new RENAME TO accounts;
 COMMIT;
@@ -1026,6 +1034,31 @@ UPDATE accounts
 	return err
 }
 
+// SetAgyUsage stores an agy quota snapshot: the Gemini group's 5h / weekly
+// projection into the five_hour / seven_day slots (what the selector and old
+// clients read) plus the full two-group snapshot, in one statement so readers
+// never see two poll generations mixed.
+func (s *Store) SetAgyUsage(ctx context.Context, id int64,
+	fiveHourUtil float64, fiveHourResetsAt string,
+	sevenDayUtil float64, sevenDayResetsAt string,
+	quotaJSON string,
+) error {
+	const q = `
+UPDATE accounts
+   SET five_hour_util = ?, five_hour_resets_at = ?, five_hour_window_seconds = ?,
+       seven_day_util = ?, seven_day_resets_at = ?, seven_day_window_seconds = ?,
+       seven_day_sonnet_util = 0, seven_day_sonnet_resets_at = '',
+       seven_day_scoped_label = '', agy_quota_json = ?,
+       usage_fetched_at = ?, updated_at = ?
+ WHERE id = ?`
+	now := time.Now().UnixMilli()
+	_, err := s.db.ExecContext(ctx, q,
+		fiveHourUtil, fiveHourResetsAt, int64(5*60*60),
+		sevenDayUtil, sevenDayResetsAt, int64(7*24*60*60),
+		quotaJSON, now, now, id)
+	return err
+}
+
 // MarkUsed bumps last_used_at to now. Called by credinject after a successful
 // inject so the selector's LRU tiebreaker reflects real pool usage. Also
 // consumes any device pin on the row — the pin is a one-shot "switch to this
@@ -1192,7 +1225,7 @@ seven_day_sonnet_util, seven_day_sonnet_resets_at,
 seven_day_scoped_label,
 usage_fetched_at,
 five_hour_threshold, seven_day_threshold, seven_day_sonnet_threshold,
-account_uuid, provider_user_id, rate_limit_tier, credential_json, codex_usage_json, pinned_device_id`
+account_uuid, provider_user_id, rate_limit_tier, credential_json, codex_usage_json, pinned_device_id, agy_quota_json`
 
 // List returns every row ordered by id (stable insertion order).
 func (s *Store) List(ctx context.Context) ([]Account, error) {
@@ -1249,7 +1282,7 @@ func scanAccounts(rows *sql.Rows) ([]Account, error) {
 			&a.SevenDayScopedLabel,
 			&a.UsageFetchedAt,
 			&a.FiveHourThreshold, &a.SevenDayThreshold, &a.SevenDaySonnetThreshold,
-			&a.AccountUUID, &a.ProviderUserID, &a.RateLimitTier, &a.CredentialJSON, &a.CodexUsageJSON, &a.PinnedDeviceID,
+			&a.AccountUUID, &a.ProviderUserID, &a.RateLimitTier, &a.CredentialJSON, &a.CodexUsageJSON, &a.PinnedDeviceID, &a.AgyQuotaJSON,
 		); err != nil {
 			return nil, err
 		}

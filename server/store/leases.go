@@ -339,7 +339,7 @@ func (s *Store) ListAccountsWithLeases(ctx context.Context) ([]AccountWithLease,
 			&a.SevenDayScopedLabel,
 			&a.UsageFetchedAt,
 			&a.FiveHourThreshold, &a.SevenDayThreshold, &a.SevenDaySonnetThreshold,
-			&a.AccountUUID, &a.ProviderUserID, &a.RateLimitTier, &a.CredentialJSON, &a.CodexUsageJSON, &a.PinnedDeviceID,
+			&a.AccountUUID, &a.ProviderUserID, &a.RateLimitTier, &a.CredentialJSON, &a.CodexUsageJSON, &a.PinnedDeviceID, &a.AgyQuotaJSON,
 			&deviceID, &acquiredAt, &expiresAt, &deviceName,
 		); err != nil {
 			return nil, err
@@ -440,7 +440,7 @@ accounts.seven_day_sonnet_util, accounts.seven_day_sonnet_resets_at,
 accounts.seven_day_scoped_label,
 accounts.usage_fetched_at,
 accounts.five_hour_threshold, accounts.seven_day_threshold, accounts.seven_day_sonnet_threshold,
-accounts.account_uuid, accounts.provider_user_id, accounts.rate_limit_tier, accounts.credential_json, accounts.codex_usage_json, accounts.pinned_device_id`
+accounts.account_uuid, accounts.provider_user_id, accounts.rate_limit_tier, accounts.credential_json, accounts.codex_usage_json, accounts.pinned_device_id, accounts.agy_quota_json`
 
 // IsAccountLeased reports whether accountID has a live lease. Used by
 // refresh.Scheduler.IsAccountInUse and by selector.Pick to skip in-use

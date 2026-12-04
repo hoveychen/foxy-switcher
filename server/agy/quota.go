@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -191,4 +192,79 @@ func newQuotaHTTPError(status int, raw []byte) *QuotaHTTPError {
 		}
 	}
 	return e
+}
+
+// ExhaustedRemaining is the Gemini-group remaining fraction at or below which
+// an agy account counts as used up (boss's rule, 2026-12-04: ≤ 5% on either
+// the 5h or weekly window). It is the complement of the pool's default 95%
+// utilisation threshold, which is what the selector actually compares against.
+const ExhaustedRemaining = 0.05
+
+// QuotaWindowView is the persisted / API form of a QuotaWindow.
+type QuotaWindowView struct {
+	RemainingFraction float64 `json:"remaining_fraction"`
+	// ResetsAt is RFC3339; empty when the window has not been used yet.
+	ResetsAt string `json:"resets_at,omitempty"`
+	Disabled bool   `json:"disabled,omitempty"`
+}
+
+// QuotaGroupView is the persisted / API form of a QuotaGroup.
+type QuotaGroupView struct {
+	Name     string           `json:"name"`
+	FiveHour *QuotaWindowView `json:"five_hour,omitempty"`
+	Weekly   *QuotaWindowView `json:"weekly,omitempty"`
+}
+
+// QuotaView is what the usage poller stores in accounts.agy_quota_json and
+// what GET /api/accounts returns as agy_quota.
+type QuotaView struct {
+	Gemini     *QuotaGroupView `json:"gemini,omitempty"`
+	ThirdParty *QuotaGroupView `json:"third_party,omitempty"`
+}
+
+// View converts a fetched Quota into its stored form.
+func (q *Quota) View() QuotaView {
+	if q == nil {
+		return QuotaView{}
+	}
+	return QuotaView{Gemini: q.Gemini.view(), ThirdParty: q.ThirdParty.view()}
+}
+
+func (g *QuotaGroup) view() *QuotaGroupView {
+	if g == nil {
+		return nil
+	}
+	return &QuotaGroupView{Name: g.Name, FiveHour: g.FiveHour.view(), Weekly: g.Weekly.view()}
+}
+
+func (w *QuotaWindow) view() *QuotaWindowView {
+	if w == nil {
+		return nil
+	}
+	v := &QuotaWindowView{RemainingFraction: w.RemainingFraction, Disabled: w.Disabled}
+	if !w.ResetsAt.IsZero() {
+		v.ResetsAt = w.ResetsAt.UTC().Format(time.RFC3339)
+	}
+	return v
+}
+
+// SelectorWindow projects one Gemini window onto the shared five_hour /
+// seven_day account slots the selector reads: utilisation in percent (rounded
+// so 5% remaining lands exactly on 95, not 94.999…) and its reset time.
+//
+// A missing or Disabled window projects to (0, ""), which the selector treats
+// as "not measured" and ignores. Disabled means the server says the window
+// does not currently apply — measured: the 5h window turns Disabled (with
+// remaining 1) once the weekly limit is hit, so the weekly window carries the
+// exhaustion signal on its own. An unused window has no reset time and full
+// remaining, so it also projects to "".
+func SelectorWindow(w *QuotaWindow) (util float64, resetsAt string) {
+	if w == nil || w.Disabled || w.ResetsAt.IsZero() {
+		return 0, ""
+	}
+	util = math.Round((1-w.RemainingFraction)*100*1e6) / 1e6
+	if util < 0 {
+		util = 0
+	}
+	return util, w.ResetsAt.UTC().Format(time.RFC3339)
 }
