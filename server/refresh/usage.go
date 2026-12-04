@@ -211,6 +211,11 @@ func (p *UsagePoller) tick(ctx context.Context) {
 		if a.Provider == store.ProviderOpenRouter || a.Provider == store.ProviderDeepSeek {
 			continue
 		}
+		// agy accounts hold a Google token: never send it to Anthropic's
+		// usage endpoint. agy quota polling is wired separately (P3).
+		if a.Provider == store.ProviderAgy {
+			continue
+		}
 		// Skip accounts whose token expired and hasn't been rotated yet —
 		// the usage call would 401, and the token-refresh Scheduler will
 		// pick it up on its own cadence.

@@ -37,6 +37,12 @@ const (
 	// own key. A DeepSeek accounts row carries no secret — the key lives in
 	// deepseek_credentials (see deepseek.go).
 	ProviderDeepSeek = "deepseek"
+	// ProviderAgy is the Google Antigravity CLI (`agy`) subscription pool.
+	// Like Codex it is an OAuth login swapped into the CLI's own credential
+	// store (the OS keyring). credential_json holds agy's keyring document;
+	// provider_user_id holds the lower-cased Google email (the dedup key);
+	// account_uuid stays empty.
+	ProviderAgy = "agy"
 )
 
 // Account is the in-memory representation of a row in the accounts table.
@@ -44,7 +50,7 @@ const (
 // ~/.foxy-switcher.
 type Account struct {
 	ID               int64
-	Provider         string // "claude" | "codex" | "openrouter" | "deepseek"
+	Provider         string // "claude" | "codex" | "openrouter" | "deepseek" | "agy"
 	Name             string
 	AccessToken      string
 	RefreshToken     string

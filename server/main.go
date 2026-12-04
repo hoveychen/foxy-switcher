@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/hoveychen/foxy-switcher/server/activity"
+	"github.com/hoveychen/foxy-switcher/server/agy"
 	"github.com/hoveychen/foxy-switcher/server/authz"
 	"github.com/hoveychen/foxy-switcher/server/credinject"
 	"github.com/hoveychen/foxy-switcher/server/deepseek"
@@ -296,6 +297,7 @@ func runDaemon(ctx context.Context, opts daemonOpts, ready func(port int)) error
 	suppressCredInject := opts.NoCredInject || opts.Mode == modeVault
 	var cc *credinject.Coordinator
 	var codexManager *openai.Manager
+	var agyManager *agy.Manager
 	var orWriter *openRouterWriter
 	if !suppressCredInject {
 		backend, err := credinject.NewBackend()
@@ -329,6 +331,13 @@ func runDaemon(ctx context.Context, opts daemonOpts, ready func(port int)) error
 			server.Codex = codexManager
 			server.CodexStorage = codexStorage
 		}
+		// agy (Antigravity CLI) keeps its login in the OS keyring under
+		// gemini/antigravity. Only new agy processes see a swap; running ones
+		// write their own account back on token refresh, which the manager's
+		// reconcile loop re-asserts over (see agy.Manager).
+		agyManager = agy.NewManager(st, agy.DefaultStorage(), opts.DataDir, logger)
+		agyManager.SetDeviceID(cc.DeviceID())
+		server.Agy = agyManager
 		// Combined mode is its own vault, so the grant comes from the in-process
 		// derivation service rather than over HTTP. The device id is the local one
 		// credinject persists; combined mode has no devices row, and
@@ -376,6 +385,13 @@ func runDaemon(ctx context.Context, opts daemonOpts, ready func(port int)) error
 					}
 				}()
 			}
+			if agyManager != nil {
+				go func() {
+					if err := agyManager.Reconcile(ctx); err != nil {
+						logger.Printf("[agy] triggered reconcile: %v", err)
+					}
+				}()
+			}
 		}
 		rf.OnChange = notifyCredentialManagers
 		up.OnChange = notifyCredentialManagers
@@ -385,6 +401,10 @@ func runDaemon(ctx context.Context, opts daemonOpts, ready func(port int)) error
 		if codexManager != nil {
 			codexManager.Start(ctx)
 			defer codexManager.Stop()
+		}
+		if agyManager != nil {
+			agyManager.Start(ctx)
+			defer agyManager.Stop()
 		}
 	} else {
 		logger.Print("--no-cred-inject: keychain lifecycle disabled")

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hoveychen/foxy-switcher/server/activity"
+	"github.com/hoveychen/foxy-switcher/server/agy"
 	"github.com/hoveychen/foxy-switcher/server/anthropic"
 	"github.com/hoveychen/foxy-switcher/server/authz"
 	"github.com/hoveychen/foxy-switcher/server/credinject"
@@ -77,6 +78,10 @@ type Server struct {
 	VaultURL     string
 	Codex        *openai.Manager
 	CodexStorage openai.CredentialStorage
+	// Agy swaps pooled accounts into agy's keyring entry (see agy.Manager).
+	// AgyStorage is the keyring the import endpoint reads; nil = system.
+	Agy        *agy.Manager
+	AgyStorage agy.Storage
 	// codexLogins tracks in-flight Codex OAuth logins (see codex_login.go).
 	// Zero value is ready; the map is created lazily on first use.
 	codexLogins codexLoginStore
@@ -104,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/accounts/login", s.handleLoginStart)
 	mux.HandleFunc("POST /api/accounts/callback", s.handleLoginCallback)
 	mux.HandleFunc("POST /api/accounts/import-codex", s.handleImportCodex)
+	mux.HandleFunc("POST /api/accounts/import-agy", s.handleImportAgy)
 	mux.HandleFunc("POST /api/accounts/codex-login", s.handleCodexLoginStart)
 	mux.HandleFunc("POST /api/accounts/codex-login/callback", s.handleCodexLoginCallback)
 	mux.HandleFunc("POST /api/accounts/openrouter", s.handleCreateOpenRouterAccount)
@@ -377,9 +383,14 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	if s.Codex != nil {
 		codexManagedID = s.Codex.ManagedAccountID(r.Context())
 	}
+	var agyManagedID int64
+	if s.Agy != nil {
+		agyManagedID = s.Agy.ManagedAccountID(r.Context())
+	}
 	for i, av := range accs {
 		v := toView(av.Account)
-		v.InUse = av.Account.Provider == store.ProviderCodex && av.Account.ID == codexManagedID
+		v.InUse = (av.Account.Provider == store.ProviderCodex && av.Account.ID == codexManagedID) ||
+			(av.Account.Provider == store.ProviderAgy && av.Account.ID == agyManagedID)
 		orCfg, err := s.openRouterConfigFor(r.Context(), av.Account)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -795,7 +806,9 @@ func (s *Server) handleRefreshNow(w http.ResponseWriter, r *http.Request) {
 	// failure: the user's primary intent (rotate token) succeeded, and
 	// usage will come in on the next 5-minute tick if Anthropic is
 	// transient-erroring right now.
-	if a.Provider == store.ProviderCodex {
+	if a.Provider == store.ProviderAgy {
+		// agy quota is polled separately; never send a Google token to Anthropic.
+	} else if a.Provider == store.ProviderCodex {
 		if u, usageErr := openai.FetchUsage(r.Context(), a.AccessToken, a.AccountUUID); usageErr == nil {
 			_ = applyCodexUsage(r.Context(), s.Store, a.ID, u)
 		}
@@ -883,6 +896,12 @@ func (s *Server) handleSelect(w http.ResponseWriter, r *http.Request) {
 func (s *Server) triggerProvider(ctx context.Context, provider string) error {
 	if provider == store.ProviderCodex && s.Codex != nil {
 		return s.Codex.Reconcile(ctx)
+	}
+	if provider == store.ProviderAgy {
+		if s.Agy != nil {
+			return s.Agy.Reconcile(ctx)
+		}
+		return nil
 	}
 	s.Cred.Trigger()
 	return nil
