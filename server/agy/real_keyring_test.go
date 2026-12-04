@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,4 +143,89 @@ func agyUsage(t *testing.T) (bool, string) {
 	}
 	// Signed-out /usage can still report SUCCESS; require quota groups.
 	return r.Status == "SUCCESS" && bytes.Contains(r.Command, []byte(`"groups"`)), r.Status
+}
+
+// TestRealWebLoginCredentialRunsAgy checks that a keyring document built by
+// the web-login path (loginCredential — no fields carried over from agy's own
+// document) is accepted by the real agy. A browser login can't be automated,
+// so it reuses the current login's refresh token to mint a fresh access token
+// the way the code exchange would. Gated like the test above; the original
+// keyring value is restored byte-for-byte and agy is re-checked afterwards.
+func TestRealWebLoginCredentialRunsAgy(t *testing.T) {
+	if os.Getenv("FOXY_AGY_REAL") != "1" {
+		t.Skip("set FOXY_AGY_REAL=1 to run against the real agy keyring")
+	}
+	ctx := context.Background()
+	storage := DefaultStorage()
+	orig, found, err := storage.Load()
+	if err != nil || !found {
+		t.Fatalf("load real keyring: found=%v err=%v", found, err)
+	}
+	defer func() {
+		if err := storage.Save(orig); err != nil {
+			t.Fatalf("restore keyring: %v", err)
+		}
+		after, _, _ := storage.Load()
+		if !bytes.Equal(after, orig) {
+			t.Fatalf("keyring after restore differs from original (len %d vs %d)", len(after), len(orig))
+		}
+		t.Logf("restore: keyring value byte-identical to original (%d bytes)", len(orig))
+		if ok, status := agyUsage(t); !ok {
+			t.Errorf("agy failed after restoring the original login (status %s)", status)
+		} else {
+			t.Log("after restore: agy -p /usage SUCCESS")
+		}
+	}()
+
+	cur, err := ParseCredential(orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur.AuthMethod != AuthMethodConsumer {
+		t.Fatalf("this login's auth_method is %q, web login writes %q", cur.AuthMethod, AuthMethodConsumer)
+	}
+	minted := &Credential{Token: Token{RefreshToken: cur.Token.RefreshToken}}
+	if err := Refresh(ctx, minted); err != nil {
+		t.Fatalf("mint access token: %v", err)
+	}
+	web := loginCredential(minted.Token.AccessToken, minted.Token.TokenType, cur.Token.RefreshToken,
+		minted.Token.ExpiresIn, cur.IDTokenEmail, time.Now())
+	doc, err := web.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same top-level and token keys as agy's own document.
+	keys := func(b []byte) (top, tok []string) {
+		var m map[string]json.RawMessage
+		_ = json.Unmarshal(b, &m)
+		var tm map[string]json.RawMessage
+		_ = json.Unmarshal(m["token"], &tm)
+		for k := range m {
+			top = append(top, k)
+		}
+		for k := range tm {
+			tok = append(tok, k)
+		}
+		sort.Strings(top)
+		sort.Strings(tok)
+		return
+	}
+	ot, ok := keys(orig)
+	wt, wk := keys(doc)
+	if strings.Join(ot, ",") != strings.Join(wt, ",") || strings.Join(ok, ",") != strings.Join(wk, ",") {
+		t.Fatalf("key shape differs: agy %v/%v vs web %v/%v", ot, ok, wt, wk)
+	}
+	if err := storage.Save(doc); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := storage.Load(); !bytes.Equal(got, doc) {
+		t.Fatal("keyring was rewritten by someone else before agy ran")
+	}
+	if ok, status := agyUsage(t); !ok {
+		t.Fatalf("agy failed with the web-login credential (status %s)", status)
+	}
+	if got, _, _ := storage.Load(); !bytes.Equal(got, doc) {
+		t.Log("note: keyring changed while agy ran (agy/foxy rewrote it)")
+	}
+	t.Log("web-login-shaped credential: agy -p /usage SUCCESS")
 }

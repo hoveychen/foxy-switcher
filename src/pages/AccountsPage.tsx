@@ -44,6 +44,36 @@ type CodexLoginState =
   | { phase: "submitting"; state: string; authorizeUrl: string }
   | { phase: "error"; message: string };
 
+// The same paste-code modal serves Codex and agy (Google) web logins; this
+// picks the endpoints and strings.
+type WebLoginKind = "codex" | "agy";
+
+const WEB_LOGIN_TEXT: Record<
+  WebLoginKind,
+  Record<"title" | "subtitle" | "starting" | "step1" | "url_aria" | "step2" | "code_placeholder" | "code_aria", string>
+> = {
+  codex: {
+    title: "accounts.codex_modal.title",
+    subtitle: "accounts.codex_modal.subtitle",
+    starting: "accounts.codex_modal.starting",
+    step1: "accounts.codex_modal.step1",
+    url_aria: "accounts.codex_modal.url_aria",
+    step2: "accounts.codex_modal.step2",
+    code_placeholder: "accounts.codex_modal.code_placeholder",
+    code_aria: "accounts.codex_modal.code_aria",
+  },
+  agy: {
+    title: "accounts.agy_modal.title",
+    subtitle: "accounts.agy_modal.subtitle",
+    starting: "accounts.agy_modal.starting",
+    step1: "accounts.agy_modal.step1",
+    url_aria: "accounts.agy_modal.url_aria",
+    step2: "accounts.agy_modal.step2",
+    code_placeholder: "accounts.agy_modal.code_placeholder",
+    code_aria: "accounts.agy_modal.code_aria",
+  },
+};
+
 type Tone = "ok" | "warn" | "danger" | "muted";
 
 type StatusFilter = "all" | "active" | "paused" | "cooling";
@@ -699,6 +729,8 @@ export function AccountsPage({
   const [agyImported, setAgyImported] = useState<string | null>(null);
   const [codexLogin, setCodexLogin] = useState<CodexLoginState>({ phase: "idle" });
   const [codexPasted, setCodexPasted] = useState("");
+  const [webLoginKind, setWebLoginKind] = useState<WebLoginKind>("codex");
+  const webText = WEB_LOGIN_TEXT[webLoginKind];
   // null + closed = no modal; null + open = "add"; an account = "edit".
   const [openRouterEditing, setOpenRouterEditing] = useState<Account | null>(null);
   const [openRouterAdding, setOpenRouterAdding] = useState(false);
@@ -788,13 +820,17 @@ export function AccountsPage({
     }
   }, [disableAdminActions, vaultMode, onRefresh]);
 
-  const startCodexLogin = useCallback(async () => {
+  const startWebLogin = useCallback(async (kind: WebLoginKind) => {
     if (disableAdminActions) return;
     setCopied(false);
     setCodexPasted("");
+    setWebLoginKind(kind);
     setCodexLogin({ phase: "starting" });
     try {
-      const r = await apiClient.startCodexLogin();
+      const r =
+        kind === "agy"
+          ? await apiClient.startAgyLogin()
+          : await apiClient.startCodexLogin();
       setCodexLogin({
         phase: "started",
         state: r.state,
@@ -804,20 +840,26 @@ export function AccountsPage({
       setCodexLogin({ phase: "error", message: String(e) });
     }
   }, [disableAdminActions]);
+  const startCodexLogin = useCallback(() => startWebLogin("codex"), [startWebLogin]);
+  const startAgyLogin = useCallback(() => startWebLogin("agy"), [startWebLogin]);
 
   const finishCodexLogin = useCallback(async () => {
     if (codexLogin.phase !== "started") return;
     const { state, authorizeUrl } = codexLogin;
     setCodexLogin({ phase: "submitting", state, authorizeUrl });
     try {
-      await apiClient.finishCodexLogin(state, codexPasted.trim());
+      if (webLoginKind === "agy") {
+        await apiClient.finishAgyLogin(state, codexPasted.trim());
+      } else {
+        await apiClient.finishCodexLogin(state, codexPasted.trim());
+      }
       setCodexPasted("");
       setCodexLogin({ phase: "idle" });
       await onRefresh();
     } catch (e) {
       setCodexLogin({ phase: "error", message: String(e) });
     }
-  }, [codexLogin, codexPasted, onRefresh]);
+  }, [codexLogin, codexPasted, webLoginKind, onRefresh]);
 
   useEffect(() => {
     if (addAccountTick === 0) return;
@@ -910,7 +952,7 @@ export function AccountsPage({
               key: "codex",
               label: t("accounts.add_codex"),
               onClick: startCodexLogin,
-              spinner: codexModalOpen,
+              spinner: codexModalOpen && webLoginKind === "codex",
             }
           : {
               key: "codex",
@@ -918,8 +960,8 @@ export function AccountsPage({
               onClick: importCodex,
               spinner: codexImporting,
             },
-        // agy accounts can only be imported from a local agy login; the vault
-        // has no keyring to read and agy exposes no OAuth flow foxy can run.
+        // agy: the vault adds accounts via Google sign-in + paste-code; local
+        // mode can also import whatever agy is signed in to on this machine.
         ...(vaultMode
           ? []
           : [
@@ -931,6 +973,13 @@ export function AccountsPage({
                 title: t("accounts.import_agy_hint"),
               },
             ]),
+        {
+          key: "agy-login",
+          label: t("accounts.login_agy"),
+          onClick: startAgyLogin,
+          spinner: codexModalOpen && webLoginKind === "agy",
+          title: t("accounts.login_agy_hint"),
+        },
         {
           key: "openrouter",
           label: t("accounts.add_openrouter"),
@@ -1104,6 +1153,13 @@ export function AccountsPage({
                           {t("accounts.import_agy")}
                         </button>
                       )}
+                      <button
+                        className="btn btn-secondary"
+                        onClick={startAgyLogin}
+                        title={t("accounts.login_agy_hint")}
+                      >
+                        {t("accounts.login_agy")}
+                      </button>
                       <button className="btn btn-primary" onClick={startLogin}>
                         <Icon d={ICON_PLUS} />
                         {t("accounts.add_claude")}
@@ -1149,7 +1205,9 @@ export function AccountsPage({
                     a.provider === "codex"
                       ? importCodex
                       : a.provider === "agy"
-                        ? importAgy
+                        ? vaultMode
+                          ? startAgyLogin
+                          : importAgy
                         : startLogin
                   }
                   onDelete={() => onDelete(a.id)}
@@ -1299,8 +1357,8 @@ export function AccountsPage({
 
         <Modal
           open={codexModalOpen}
-          title={t("accounts.codex_modal.title")}
-          subtitle={t("accounts.codex_modal.subtitle")}
+          title={t(webText.title)}
+          subtitle={t(webText.subtitle)}
           onClose={() => {
             setCodexPasted("");
             setCodexLogin({ phase: "idle" });
@@ -1342,7 +1400,7 @@ export function AccountsPage({
           {codexLogin.phase === "starting" && (
             <div className="sheet-step">
               <span className="spinner" aria-hidden />
-              {t("accounts.codex_modal.starting")}
+              {t(webText.starting)}
             </div>
           )}
           {(codexLogin.phase === "started" ||
@@ -1351,12 +1409,12 @@ export function AccountsPage({
               <div className="sheet-step">
                 <span className="sheet-step-num">1</span>
                 <div className="sheet-step-body">
-                  {t("accounts.codex_modal.step1")}
+                  {t(webText.step1)}
                   <div className="sheet-field">
                     <input
                       className="mono"
                       readOnly
-                      aria-label={t("accounts.codex_modal.url_aria")}
+                      aria-label={t(webText.url_aria)}
                       value={codexLogin.authorizeUrl}
                       onFocus={(e) => e.currentTarget.select()}
                     />
@@ -1383,12 +1441,12 @@ export function AccountsPage({
               <div className="sheet-step">
                 <span className="sheet-step-num">2</span>
                 <div className="sheet-step-body">
-                  {t("accounts.codex_modal.step2")}
+                  {t(webText.step2)}
                   <div className="sheet-field">
                     <input
                       className="mono"
-                      placeholder={t("accounts.codex_modal.code_placeholder")}
-                      aria-label={t("accounts.codex_modal.code_aria")}
+                      placeholder={t(webText.code_placeholder)}
+                      aria-label={t(webText.code_aria)}
                       value={codexPasted}
                       onChange={(e) => setCodexPasted(e.target.value)}
                       disabled={codexSubmitting}

@@ -133,11 +133,54 @@ func (p *dashboardPage) renderHero() string {
 		return heading + "\n" + dimStyle.Render("loading…")
 	}
 
-	a, ok := p.inUseAccount()
-	if !ok {
+	accs := p.inUseAccounts()
+	if len(accs) == 0 {
 		return heading + "\n" + dimStyle.Render("(no account injected)")
 	}
 
+	maxW := p.width - 4
+	if maxW > 76 {
+		maxW = 76
+	}
+	if maxW < 24 {
+		maxW = 24
+	}
+	if len(accs) == 1 {
+		return heading + "\n" + panel("", p.heroCardBody(accs[0]), maxW)
+	}
+	// Several pools are in use at once (Claude + Codex + agy): label each card
+	// with its provider. Side by side when every card still fits a full usage
+	// row, stacked otherwise.
+	const minSideBySide = 34
+	n := len(accs)
+	sideW := (p.width - 4 - (n - 1)) / n
+	if sideW > 76 {
+		sideW = 76
+	}
+	cards := make([]string, n)
+	for i, a := range accs {
+		w := maxW
+		if sideW >= minSideBySide {
+			w = sideW
+		}
+		cards[i] = panel(providerLabel(a.Provider), p.heroCardBody(a), w)
+	}
+	if sideW >= minSideBySide {
+		parts := make([]string, 0, 2*n-1)
+		for i, c := range cards {
+			if i > 0 {
+				parts = append(parts, " ")
+			}
+			parts = append(parts, c)
+		}
+		return heading + "\n" + lipgloss.JoinHorizontal(lipgloss.Top, parts...)
+	}
+	return heading + "\n" + strings.Join(cards, "\n")
+}
+
+// heroCardBody renders one in-use account: name/plan/expiry, then the
+// provider's usage windows.
+func (p *dashboardPage) heroCardBody(a Account) string {
 	meta := []string{a.Name}
 	if a.Plan != "" {
 		meta = append(meta, pill(a.Plan, pillAccent, pillSoft))
@@ -183,15 +226,7 @@ func (p *dashboardPage) renderHero() string {
 		)
 	}
 
-	body := strings.Join(lines, "\n")
-	cardW := p.width - 4
-	if cardW > 76 {
-		cardW = 76
-	}
-	if cardW < 24 {
-		cardW = 24
-	}
-	return heading + "\n" + panel("", body, cardW)
+	return strings.Join(lines, "\n")
 }
 
 func (p *dashboardPage) renderUsageRow(label string, w *UsageWindow) string {
@@ -466,16 +501,61 @@ func (p *dashboardPage) renderFooter() string {
 	return ""
 }
 
-func (p *dashboardPage) inUseAccount() (Account, bool) {
-	if p.cred.ManagedAccountID == 0 {
+// inUseAccounts lists the accounts currently injected on this machine, at
+// most one per pool, in a fixed order: the Claude-side managed account, then
+// Codex, then agy. Agent mode reports the Codex/agy picks in /api/cred/status;
+// combined mode marks them with Account.InUse.
+func (p *dashboardPage) inUseAccounts() []Account {
+	byID := func(id int64) (Account, bool) {
+		if id == 0 {
+			return Account{}, false
+		}
+		for _, a := range p.accounts {
+			if a.ID == id {
+				return a, true
+			}
+		}
 		return Account{}, false
 	}
-	for _, a := range p.accounts {
-		if a.ID == p.cred.ManagedAccountID {
+	pick := func(provider string, id int64) (Account, bool) {
+		if a, ok := byID(id); ok && a.Provider == provider {
 			return a, true
 		}
+		for _, a := range p.accounts {
+			if a.Provider == provider && a.InUse {
+				return a, true
+			}
+		}
+		return Account{}, false
 	}
-	return Account{}, false
+	var out []Account
+	if a, ok := byID(p.cred.ManagedAccountID); ok {
+		out = append(out, a)
+	}
+	for _, pr := range []struct {
+		provider string
+		id       int64
+	}{{"codex", p.cred.CodexManagedAccountID}, {"agy", p.cred.AgyManagedAccountID}} {
+		if a, ok := pick(pr.provider, pr.id); ok && (len(out) == 0 || out[0].ID != a.ID) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func providerLabel(provider string) string {
+	switch provider {
+	case "codex":
+		return "Codex"
+	case "agy":
+		return "agy"
+	case "openrouter":
+		return "OpenRouter"
+	case "deepseek":
+		return "DeepSeek"
+	default:
+		return "Claude"
+	}
 }
 
 // resetAccountName finds the account whose soonest throttled-window reset

@@ -85,6 +85,8 @@ type Server struct {
 	// codexLogins tracks in-flight Codex OAuth logins (see codex_login.go).
 	// Zero value is ready; the map is created lazily on first use.
 	codexLogins codexLoginStore
+	// agyLogins tracks in-flight agy (Google) web logins (see agy_login.go).
+	agyLogins codexLoginStore
 	// openRouterKeys lets account-policy edits invalidate the runtime keys
 	// already derived from that account. Set by main in vault/combined mode via
 	// SetOpenRouterKeys; nil is valid (no devices, so no derived keys).
@@ -112,6 +114,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/accounts/import-agy", s.handleImportAgy)
 	mux.HandleFunc("POST /api/accounts/codex-login", s.handleCodexLoginStart)
 	mux.HandleFunc("POST /api/accounts/codex-login/callback", s.handleCodexLoginCallback)
+	mux.HandleFunc("POST /api/accounts/agy-login", s.handleAgyLoginStart)
+	mux.HandleFunc("POST /api/accounts/agy-login/callback", s.handleAgyLoginCallback)
 	mux.HandleFunc("POST /api/accounts/openrouter", s.handleCreateOpenRouterAccount)
 	mux.HandleFunc("POST /api/accounts/{id}/openrouter", s.handleUpdateOpenRouterAccount)
 	mux.HandleFunc("POST /api/accounts/{id}/openrouter/check", s.handleCheckOpenRouterAccount)

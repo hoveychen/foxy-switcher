@@ -295,6 +295,8 @@ func runAgent(ctx context.Context, opts daemonOpts, ready func(port int)) error 
 		"POST /api/accounts/import-agy",
 		"POST /api/accounts/codex-login",
 		"POST /api/accounts/codex-login/callback",
+		"POST /api/accounts/agy-login",
+		"POST /api/accounts/agy-login/callback",
 		"POST /api/accounts/openrouter",
 		"POST /api/accounts/{id}/openrouter",
 		"POST /api/accounts/{id}/openrouter/check",
