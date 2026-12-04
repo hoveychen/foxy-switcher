@@ -9,7 +9,11 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,15 +22,76 @@ import (
 // prod host (cloudcode-pa.googleapis.com) answers identically.
 var QuotaSummaryURL = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
 
-// QuotaUserAgent is sent verbatim as the User-Agent. The server gates on it:
+// The User-Agent is what the server gates on:
 //   - a UA that does not contain "antigravity" gets 403 SUBSCRIPTION_REQUIRED;
 //   - "antigravity/<ver>" or an old "antigravity/cli/1.0.0" gets 200 but only
 //     the "Claude and GPT models" group;
 //   - "antigravity/cli/1.5.12 ..." (what agy 1.5.12 sends) gets both groups.
 //
-// If a future server drops the Gemini group again, bump the version here to
-// match the installed agy.
-var QuotaUserAgent = "antigravity/cli/1.5.12 (aidev_client; os_type=darwin; arch=arm64; cl=1024904911; auth_method=consumer)"
+// So the version in it follows the agy installed on this machine
+// (`agy --version`), falling back to fallbackAgyVersion where there is none
+// (e.g. a vault host). The rest of the string is what agy 1.5.12 sent.
+const (
+	fallbackAgyVersion = "1.5.12"
+	quotaUASuffix      = " (aidev_client; os_type=darwin; arch=arm64; cl=1024904911; auth_method=consumer)"
+	agyVersionTTL      = time.Hour
+)
+
+var (
+	agyVersionRe = regexp.MustCompile(`\b(\d+\.\d+\.\d+)\b`)
+	// agyVersionProbe returns the installed agy's version; a var for tests.
+	agyVersionProbe = probeInstalledAgyVersion
+
+	agyVersionMu      sync.Mutex
+	agyVersionCached  string
+	agyVersionFetched time.Time
+)
+
+// quotaUserAgent is the UA FetchQuota sends.
+func quotaUserAgent() string {
+	return "antigravity/cli/" + installedAgyVersion() + quotaUASuffix
+}
+
+// installedAgyVersion is the local agy's version, re-read at most once per
+// agyVersionTTL so an agy upgrade is picked up without restarting foxy.
+func installedAgyVersion() string {
+	agyVersionMu.Lock()
+	defer agyVersionMu.Unlock()
+	if agyVersionCached == "" || time.Since(agyVersionFetched) >= agyVersionTTL {
+		v := agyVersionProbe()
+		if v == "" {
+			v = fallbackAgyVersion
+		}
+		agyVersionCached, agyVersionFetched = v, time.Now()
+	}
+	return agyVersionCached
+}
+
+// probeInstalledAgyVersion runs `agy --version`. A GUI-launched foxy often has
+// no Homebrew on PATH, so the usual install locations are tried as well.
+func probeInstalledAgyVersion() string {
+	candidates := []string{"/opt/homebrew/bin/agy", "/usr/local/bin/agy"}
+	if p, err := exec.LookPath("agy"); err == nil {
+		candidates = append([]string{p}, candidates...)
+	}
+	for _, bin := range candidates {
+		if _, err := os.Stat(bin); err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, bin, "--version")
+		cmd.Env = append(os.Environ(), "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+		out, err := cmd.Output()
+		cancel()
+		if err != nil {
+			continue
+		}
+		if m := agyVersionRe.FindStringSubmatch(string(out)); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
 
 // quotaProject is the body agy sends for consumer (personal Google) logins.
 // Measured: the server returns the same data with an empty body, but we
@@ -90,7 +155,7 @@ func FetchQuota(ctx context.Context, accessToken string) (*Quota, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", QuotaUserAgent)
+	req.Header.Set("User-Agent", quotaUserAgent())
 
 	resp, err := quotaHTTPClient.Do(req)
 	if err != nil {
