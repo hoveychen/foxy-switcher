@@ -96,7 +96,7 @@ func TestDeepSeekGrantGatedByDevice(t *testing.T) {
 	}
 
 	// Withdrawing the grant from a device that had it takes effect immediately.
-	if err := f.st.SetDeviceProviders(ctx, "dev-1", true, false, false, false); err != nil {
+	if err := f.st.SetDeviceProviders(ctx, "dev-1", true, false, false, false, false); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
 	if _, err := f.svc.EnsureDeviceGrant(ctx, "dev-1"); !errors.Is(err, selector.ErrNoAvailable) {

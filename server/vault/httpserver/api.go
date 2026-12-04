@@ -207,6 +207,7 @@ type apiDeviceRow struct {
 	AllowCodex      bool `json:"allow_codex"`
 	AllowOpenRouter bool `json:"allow_openrouter"`
 	AllowDeepSeek   bool `json:"allow_deepseek"`
+	AllowAgy        bool `json:"allow_agy"`
 	// CurrentLease names the account this device is currently leasing,
 	// joined with the account name so the admin DevicesPage can render
 	// "currently using X (12 min left)" without a second query. Nil when
@@ -262,6 +263,7 @@ func (s *Server) handleAPIDevicesList(w http.ResponseWriter, r *http.Request) {
 			AllowCodex:      d.AllowCodex,
 			AllowOpenRouter: d.AllowOpenRouter,
 			AllowDeepSeek:   d.AllowDeepSeek,
+			AllowAgy:        d.AllowAgy,
 		}
 		if l, ok := leaseByDevice[d.ID]; ok {
 			row.CurrentLease = &apiDeviceLease{
@@ -384,6 +386,8 @@ type apiDeviceProvidersReq struct {
 	AllowOpenRouter *bool `json:"allow_openrouter"`
 	// AllowDeepSeek is a pointer for the same reason as AllowOpenRouter.
 	AllowDeepSeek *bool `json:"allow_deepseek"`
+	// AllowAgy is a pointer for the same reason as AllowOpenRouter.
+	AllowAgy *bool `json:"allow_agy"`
 }
 
 // handleAPIDevicesProviders updates a device's provider allowlist (the choice
@@ -404,14 +408,17 @@ func (s *Server) handleAPIDevicesProviders(w http.ResponseWriter, r *http.Reques
 	// Resolve the omitted-field cases against the row's current grant. One
 	// lookup covers both pointers, so an older client that omits either field
 	// still preserves what the admin already granted.
-	allowOpenRouter, allowDeepSeek := false, false
+	allowOpenRouter, allowDeepSeek, allowAgy := false, false, false
 	if req.AllowOpenRouter != nil {
 		allowOpenRouter = *req.AllowOpenRouter
 	}
 	if req.AllowDeepSeek != nil {
 		allowDeepSeek = *req.AllowDeepSeek
 	}
-	if req.AllowOpenRouter == nil || req.AllowDeepSeek == nil {
+	if req.AllowAgy != nil {
+		allowAgy = *req.AllowAgy
+	}
+	if req.AllowOpenRouter == nil || req.AllowDeepSeek == nil || req.AllowAgy == nil {
 		cur, err := s.st.FindDevice(r.Context(), req.ID)
 		if err != nil {
 			if notFoundIs(err) {
@@ -427,8 +434,11 @@ func (s *Server) handleAPIDevicesProviders(w http.ResponseWriter, r *http.Reques
 		if req.AllowDeepSeek == nil {
 			allowDeepSeek = cur.AllowDeepSeek
 		}
+		if req.AllowAgy == nil {
+			allowAgy = cur.AllowAgy
+		}
 	}
-	if err := s.st.SetDeviceProviders(r.Context(), req.ID, req.AllowClaude, req.AllowCodex, allowOpenRouter, allowDeepSeek); err != nil {
+	if err := s.st.SetDeviceProviders(r.Context(), req.ID, req.AllowClaude, req.AllowCodex, allowOpenRouter, allowDeepSeek, allowAgy); err != nil {
 		if notFoundIs(err) {
 			writeError(w, http.StatusNotFound, errors.New("device not found"))
 			return
@@ -540,6 +550,7 @@ type apiPairResolveReq struct {
 	AllowCodex      *bool `json:"allow_codex"`
 	AllowOpenRouter *bool `json:"allow_openrouter"`
 	AllowDeepSeek   *bool `json:"allow_deepseek"`
+	AllowAgy        *bool `json:"allow_agy"`
 }
 
 type apiPairResolveResp struct {
@@ -571,8 +582,9 @@ func (s *Server) handleAPIPairResolve(w http.ResponseWriter, r *http.Request) {
 		allowCodex := req.AllowCodex != nil && *req.AllowCodex                // default off
 		allowOpenRouter := req.AllowOpenRouter != nil && *req.AllowOpenRouter // default off
 		allowDeepSeek := req.AllowDeepSeek != nil && *req.AllowDeepSeek       // default off
+		allowAgy := req.AllowAgy != nil && *req.AllowAgy                      // default off
 		if err := s.st.ApprovePairing(r.Context(), code, deviceID, token,
-			allowClaude, allowCodex, allowOpenRouter, allowDeepSeek); err != nil {
+			allowClaude, allowCodex, allowOpenRouter, allowDeepSeek, allowAgy); err != nil {
 			if notFoundIs(err) {
 				writeError(w, http.StatusNotFound, errors.New("code expired or already used"))
 				return
