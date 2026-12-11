@@ -371,25 +371,59 @@ func (c *Coordinator) bootstrap(ctx context.Context) {
 // Code's own precedence. Backend read errors conservatively return false: an
 // uncertain keychain state must not make an idle agent grab a pool lease.
 func (c *Coordinator) bootstrapNeedsCredential(now time.Time) bool {
+	return c.nativeCredential(now) != credUsable
+}
+
+// credentialUnusable reports whether a credentials blob is present but can't
+// authenticate: empty tokens, an unparseable blob, or an expiry already past.
+// Unlike bootstrapNeedsCredential, a MISSING blob doesn't count — an idle
+// machine with no login at all (never logged in, deliberate logout) should
+// stay parked. A present-but-dead blob is different: it's the shape Claude
+// Code leaves after a failed refresh (it blanks both tokens and zeroes
+// expiresAt), or a foxy injection whose lease was lost and whose refresh
+// token the vault has since rotated away. Either way every `claude` call on
+// this box fails until something writes a fresh token, and with
+// `--no-session-persistence` callers there's no transcript activity to
+// un-park the agent — the ai5090 storyboard outage of 2026-12-11.
+func (c *Coordinator) credentialUnusable(now time.Time) bool {
+	return c.nativeCredential(now) == credUnusable
+}
+
+type credState int
+
+const (
+	credUsable   credState = iota // usable, or unknown (read error)
+	credMissing                   // no OAuth blob and no managed API key
+	credUnusable                  // blob present but empty/expired/unparseable
+)
+
+// nativeCredential classifies what Claude Code would find if it ran now. A
+// managed API key wins over OAuth, matching Claude Code's own precedence.
+// Backend read errors conservatively report credUsable: an uncertain keychain
+// state must not make an idle agent grab a pool lease or overwrite anything.
+func (c *Coordinator) nativeCredential(now time.Time) credState {
 	apiKey, hasAPIKey, err := c.backend.ReadManagedAPIKey()
 	if err != nil {
-		c.logger.Printf("[credinject] bootstrap read managed api key: %v", err)
-		return false
+		c.logger.Printf("[credinject] read managed api key: %v", err)
+		return credUsable
 	}
 	if hasAPIKey && strings.TrimSpace(apiKey) != "" {
-		return false
+		return credUsable
 	}
 
 	blob, exists, err := c.backend.ReadOAuthBlob()
 	if err != nil {
-		c.logger.Printf("[credinject] bootstrap read OAuth blob: %v", err)
-		return false
+		c.logger.Printf("[credinject] read OAuth blob: %v", err)
+		return credUsable
 	}
 	if !exists {
-		return true
+		return credMissing
 	}
 	accessToken, refreshToken, expiresAt, ok := extractRotation(blob)
-	return !ok || accessToken == "" || refreshToken == "" || expiresAt <= now.UnixMilli()
+	if !ok || accessToken == "" || refreshToken == "" || expiresAt <= now.UnixMilli() {
+		return credUnusable
+	}
+	return credUsable
 }
 
 // loadState reads injected.json and warms the in-memory pointers. Missing
@@ -590,7 +624,15 @@ func (c *Coordinator) reconcileWithIdle(ctx context.Context, idleFor time.Durati
 		// turn — which may never come through foxy if a native login is still
 		// working. Treat this tick as active; the pin is cleared once used
 		// (MarkUsed), so later ticks fall back to the ordinary idle gate.
-		if !c.pinnedToMe(ctx) {
+		//
+		// Second exception: the credentials blob is present but dead (empty
+		// tokens or already expired). The transcript-based probe can't see
+		// callers that run `claude -p --no-session-persistence`, so "idle"
+		// here may well be a box whose every call is failing auth. A dead
+		// credential is useless to an idle user too, so acquiring is the only
+		// way it ever recovers. Checked before the pin because it's a local
+		// read, not a vault round-trip.
+		if !c.credentialUnusable(c.clock()) && !c.pinnedToMe(ctx) {
 			return
 		}
 		idleFor = 0
@@ -634,8 +676,22 @@ func (c *Coordinator) reconcileWithIdle(ctx context.Context, idleFor time.Durati
 	c.mu.Unlock()
 
 	// The account and its token are what we last injected — so there'd be
-	// nothing to write, unless that injection has since vanished from disk.
-	restoring := unchanged && c.credentialsVanished()
+	// nothing to write, unless that injection has since vanished from disk or
+	// been replaced by a dead credential (tokens blanked by a failed CC
+	// refresh, or an expiry already past). The dead case is safe against the
+	// reverseSync race credentialsVanished warns about: a CC rotation always
+	// leaves a live, non-empty token, so this never fires on one; and a
+	// rotation CC made earlier was already pulled into the store by
+	// reverseSync, so the store's token is never older than the dead one.
+	restoreReason := ""
+	if unchanged {
+		if c.credentialsVanished() {
+			restoreReason = "credentials file had vanished"
+		} else if c.credentialUnusable(c.clock()) {
+			restoreReason = "credentials were empty or expired"
+		}
+	}
+	restoring := restoreReason != ""
 	if unchanged && !restoring {
 		return
 	}
@@ -708,12 +764,12 @@ func (c *Coordinator) reconcileWithIdle(ctx context.Context, idleFor time.Durati
 	}
 
 	if restoring {
-		c.logger.Printf("[credinject] restored account %d (%s) — credentials file had vanished", a.ID, a.Name)
-		// Warn, not info: the file disappearing is never something foxy did,
-		// so the timeline should show who to go ask (a wiped ~/.claude, a
-		// `claude` logout, a home-directory restore).
+		c.logger.Printf("[credinject] restored account %d (%s) — %s", a.ID, a.Name, restoreReason)
+		// Warn, not info: the file disappearing or going dead is never
+		// something foxy did, so the timeline should show who to go ask (a
+		// wiped ~/.claude, a `claude` logout, a failed CC-side refresh).
 		c.bus.EmitWarn(activity.TypeCredInjected, a.ID,
-			fmt.Sprintf("Restored %s — credentials file had vanished", a.Name))
+			fmt.Sprintf("Restored %s — %s", a.Name, restoreReason))
 	} else if prev == a.ID {
 		c.logger.Printf("[credinject] re-injected account %d (%s) — token rotated", a.ID, a.Name)
 		// Emit so agent-mode debugging has a timeline to read against
